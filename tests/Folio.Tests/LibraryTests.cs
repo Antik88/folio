@@ -107,6 +107,20 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Unread_book_opened_at_its_end_is_not_finished_again()
+    {
+        var path = Book("u.epub");
+        var key = Library.PathKey(path);
+        _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 1), 1, new Formats.BookMeta("U", "A"));
+        _lib.SetStatus(key, Status.Unread);
+        _lib.RecordSession(key, DateTime.Now, 60, 1, 1);
+        Assert.Equal(Status.Reading, _lib.GetBook(key)!.Status);
+        Assert.Null(_lib.GetBook(key)!.FinishedAt);
+        _lib.RecordSession(key, DateTime.Now, 60, 0.2, 1);
+        Assert.Equal(Status.Finished, _lib.GetBook(key)!.Status);
+    }
+
+    [Fact]
     public void Sessions_are_exported_as_csv()
     {
         var path = Book("x.epub");

@@ -12,6 +12,7 @@ public static class Status
 }
 
 /// <summary>Where the reader is in a book (epy's ReadingState).</summary>
+/// <param name="TextWidth">Single-column width. 0 or negative: Row belongs to another layout, use RelPctg.</param>
 public sealed record ReadingState(int Chapter, int TextWidth, int Row, double? RelPctg = null, string? Section = null);
 
 public sealed class Book
@@ -409,8 +410,11 @@ public sealed class Library : IDisposable
         if (seconds < MinSessionSeconds) return;
         Exec("INSERT INTO sessions (key, started, seconds, progress_start, progress_end) VALUES ($k, $s, $sec, $a, $b)",
             ("$k", key), ("$s", Iso(started)), ("$sec", seconds), ("$a", pStart), ("$b", pEnd));
-        // reading again un-finishes a book that was manually marked unread
-        Exec("UPDATE books SET status=NULL WHERE key=$k AND status=$u", ("$k", key), ("$u", Status.Unread));
+        // reading again drops a manual "unread" mark; a book that only stayed at its end is "reading",
+        // because its progress alone would make it finished again
+        bool stayedAtEnd = pStart >= FinishedThreshold && !(pEnd < FinishedThreshold);
+        Exec("UPDATE books SET status=$s WHERE key=$k AND status=$u",
+            ("$s", stayedAtEnd ? Status.Reading : null), ("$k", key), ("$u", Status.Unread));
         if (!(pEnd >= FinishedThreshold)) return;
         // reading up to the end overrides an old "not finished" mark; reopening the last page does not
         if ((pStart ?? 0) < FinishedThreshold)

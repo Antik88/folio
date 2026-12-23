@@ -212,7 +212,9 @@ public sealed class ReaderView
         int ch = CurrentChapter;
         var (start, end) = ChapterRows(ch) ?? (0, _lines.Count);
         int rowIn = _row - start;
-        return new ReadingState(ch, _singleWidth, rowIn, (double)rowIn / Math.Max(1, end - start));
+        // two columns wrap at another width, so there only the relative position fits the saved width
+        int width = _width == _singleWidth ? _singleWidth : -_singleWidth;
+        return new ReadingState(ch, width, rowIn, (double)rowIn / Math.Max(1, end - start));
     }
 
     double? Progress()
@@ -220,7 +222,7 @@ public sealed class ReaderView
         var cum = Volatile.Read(ref _cumLetters);
         if (cum == null || _lines.Count == 0) return null;
         int upto = Math.Clamp(_row + Page - 1, 0, _lines.Count);
-        return Math.Min(1, (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters); // list markers count in lines only
+        return Math.Min(1, (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters); // a split word adds a "-"
     }
 
     void Save()
@@ -236,17 +238,12 @@ public sealed class ReaderView
     {
         _scr.Resize();
         var saved = _lib.GetReadingState(_key);
-        _singleWidth = saved?.TextWidth > 0 ? saved.TextWidth : Math.Max(20, _set.DefaultTextWidth);
-        bool useRel = saved?.TextWidth is null or 0;
-        if (Cols <= _singleWidth + 4)
-        {
-            _singleWidth = Math.Max(20, Cols - 4);
-            useRel = true;
-        }
+        _singleWidth = saved != null && saved.TextWidth != 0 ? Math.Abs(saved.TextWidth) : Math.Max(20, _set.DefaultTextWidth);
+        if (Cols <= _singleWidth + 4) _singleWidth = Math.Max(20, Cols - 4);
         _width = _singleWidth;
         if (_spread == 2 && !SetSpread(2)) _spread = 1;
         if (saved != null && saved.Chapter < _docs.Length)
-            Go(saved.Chapter, saved.Row, useRel ? saved.RelPctg : null);
+            Go(saved.Chapter, saved.Row, saved.TextWidth == _width ? null : saved.RelPctg);
         else
             Go(0);
 
@@ -436,13 +433,13 @@ public sealed class ReaderView
         else if (_km.Is("MarkPosition", k))
         {
             var d = _term.ReadKey();
-            if (d.IsDigit) _marks[d.Name[0]] = State() with { TextWidth = _singleWidth };
+            if (d.IsDigit) _marks[d.Name[0]] = State();
         }
         else if (_km.Is("JumpToPosition", k))
         {
             var d = _term.ReadKey();
             if (d.IsDigit && _marks.TryGetValue(d.Name[0], out var m))
-                Go(m.Chapter, m.Row, m.TextWidth == _singleWidth ? null : m.RelPctg);
+                Go(m.Chapter, m.Row, m.TextWidth == _width ? null : m.RelPctg);
         }
         else if (_km.Is("ShowHideProgress", k)) _showProgress = !_showProgress;
         else if (_km.Is("TTSToggle", k))
@@ -675,7 +672,7 @@ public sealed class ReaderView
             if (r.Chosen is { } i)
             {
                 var b = marks[i].State;
-                Go(b.Chapter, b.Row, b.TextWidth == _singleWidth ? null : b.RelPctg);
+                Go(b.Chapter, b.Row, b.TextWidth == _width ? null : b.RelPctg);
                 SaveQuietly();
             }
             return null;

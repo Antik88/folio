@@ -199,12 +199,18 @@ A color is `"default"` (from the terminal), a number from 0 to 255 (xterm palett
 `Reader` is a list of themes, and `c` cycles through them. You can change them and add new ones.
 `Start` is the name of the theme to start with. `Library` has the colors of the library.
 
+`Code` in a reader theme is the background of code blocks and inline code. Without it, folio writes one
+that fits `Background`: a little lighter for a dark theme, a little darker for a light one. If you change
+`Background` later, remove `Code` to get a new one. The `default` theme cannot know the background of the
+terminal, so its code is light text on dark gray (`"#3b3b3b"`), which is also readable on a light terminal.
+`"default"` shows code without its own background.
+
 ```json
 {
   "Start": "sepia",
   "Reader": [
     { "Name": "default" },
-    { "Name": "sepia", "Foreground": "#5b4636", "Background": "#f4ecd8", "Heading": "#8b2500" }
+    { "Name": "sepia", "Foreground": "#5b4636", "Background": "#f4ecd8", "Heading": "#8b2500", "Code": "#e6dcc3" }
   ]
 }
 ```

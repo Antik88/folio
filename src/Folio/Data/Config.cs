@@ -147,6 +147,25 @@ public sealed class ReaderTheme
     public ThemeColor Foreground { get; set; } = ThemeColor.Default;
     public ThemeColor Background { get; set; } = ThemeColor.Default;
     public ThemeColor Heading { get; set; } = ThemeColor.Default;
+
+    ThemeColor? _code;
+    /// <summary>Background of code. When it is not set: the theme's background, a little lighter or darker.</summary>
+    public ThemeColor Code
+    {
+        get
+        {
+            if (_code is { } set) return set;
+            // the terminal's own background is not known: dark, and CodeForeground makes the text fit
+            var (r, g, b) = Tui.Style.ToRgb(Background.Value < 0 ? 235 : Background.Value);
+            int to = Tui.Style.IsLight(Background.Value) ? 0 : 255;
+            return new(Tui.Style.Rgb(r + (to - r) / 10, g + (to - g) / 10, b + (to - b) / 10));
+        }
+        set => _code = value;
+    }
+
+    /// <summary>The terminal's own text colour may be unreadable on <see cref="Code"/>, so choose one that is not.</summary>
+    public int CodeForeground() =>
+        Foreground.Value >= 0 || Code.Value < 0 ? Foreground.Value : Tui.Style.IsLight(Code.Value) ? 238 : 252;
 }
 
 public sealed class LibraryTheme

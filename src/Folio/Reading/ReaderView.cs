@@ -1009,7 +1009,8 @@ public sealed class ReaderView
         var line = _lines[idx];
         string text = line.Text;
         bool drawn = line.ImageCells.Rows > 0 && _images!.DrawRow(_scr, y, x + (_width - line.ImageCells.Cols) / 2, line);
-        if (line.Code) _scr.Fill(y, x, _width, CodeStyle);
+        var panel = new Style(Bg: line.Code ? _themes.Reader[_theme].Code.Value : -1);
+        if (line.Code) _scr.Fill(y, x, _width, panel);
         if (text.Length == 0) return;
 
         // search hits on this line: (start, end, current)
@@ -1040,12 +1041,8 @@ public sealed class ReaderView
             }
         }
         if (underlineRow && col < x + _width)
-            _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
+            _scr.Put(y, col, new string(' ', x + _width - col), panel.With(Attr.Underline));
     }
-
-    // code has its own background, so these colours are readable in every theme
-    static readonly Style CodeStyle = new(252, 237);
-    const int CommentColor = 246, StringColor = 114, KeywordColor = 176;
 
     Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
     {
@@ -1057,9 +1054,14 @@ public sealed class ReaderView
         if (hits != null)
             foreach (var (s, e, cur) in hits)
                 if (i >= s && i < e) a |= cur ? Attr.Reverse : Attr.Underline;
-        if (line.Code || (ts & TextStyle.Code) != 0)
-            return new Style((ts & TextStyle.Comment) != 0 ? CommentColor : (ts & TextStyle.String) != 0 ? StringColor
-                : (ts & TextStyle.Keyword) != 0 ? KeywordColor : CodeStyle.Fg, CodeStyle.Bg, a);
-        return new Style(line.Kind == LineKind.Heading ? _themes.Reader[_theme].Heading.Value : -1, Attr: a);
+        var theme = _themes.Reader[_theme];
+        int fg = line.Kind == LineKind.Heading ? theme.Heading.Value : -1;
+        if (!line.Code && (ts & TextStyle.Code) == 0) return new Style(fg, Attr: a);
+        var (comment, text, keyword) = Style.IsLight(theme.Code.Value) ? (241, 22, 90) : (246, 114, 176);
+        if ((ts & TextStyle.Comment) != 0) fg = comment;
+        else if ((ts & TextStyle.String) != 0) fg = text;
+        else if ((ts & TextStyle.Keyword) != 0) fg = keyword;
+        else if (fg == -1) fg = theme.CodeForeground();
+        return new Style(fg, theme.Code.Value, a);
     }
 }

@@ -13,9 +13,10 @@ public sealed class Line
     public readonly LineKind Kind;
     public string? ImageSrc;
     public (int Cols, int Rows) ImageCells; // (0, 0): only the placeholder text
-    public bool Code; // a line of a code block
     public int ImageRow; // which row of the image this line is
     public int MarkerLetters; // letters of a list marker: not book text, so not progress
+    public bool Code; // part of a code panel
+    public bool Continues; // the previous line of code was too long and goes on here
     public int Chapter; // chapter it came from (matters when chapters are joined)
 
     public Line(string text, TextStyle[]? styles, LineKind kind)
@@ -41,6 +42,8 @@ public sealed class Layout
     public const char SoftHyphen = '\u00AD';
     /// <summary>End of a line whose last word was split at a soft hyphen. The second char is not drawn.</summary>
     public const string SoftBreak = "-\u00AD";
+    /// <summary>Columns left and right of the code inside its panel.</summary>
+    public const int CodePad = 3;
     public const string RuleText = "────────";
 
     public readonly List<Line> Lines = new();
@@ -100,10 +103,17 @@ public sealed class Layout
                     break;
                 case BlockKind.Pre:
                 {
-                    string ind = "   ";
+                    Add(new Line("", null, LineKind.Decoration) { Code = true });
                     foreach (var raw in SplitLines(b.Text, b.Styles))
-                        foreach (var (text, styles) in HardWrap(raw.text, raw.styles, Math.Max(10, width - ind.Length)))
-                            Add(new Line(ind + text, Shift(styles, ind.Length, text.Length), LineKind.Text) { Code = true });
+                    {
+                        bool more = false;
+                        foreach (var (text, styles) in HardWrap(raw.text, raw.styles, Math.Max(10, width - 2 * CodePad)))
+                        {
+                            Add(new Line(new string(' ', CodePad) + text, Shift(styles, CodePad, text.Length), LineKind.Text) { Code = true, Continues = more });
+                            more = true;
+                        }
+                    }
+                    Add(new Line("", null, LineKind.Decoration) { Code = true });
                     break;
                 }
                 default:

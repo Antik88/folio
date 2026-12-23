@@ -1,0 +1,308 @@
+using System.Globalization;
+using System.Text;
+using Folio.Browser;
+using Folio.Data;
+using Folio.Formats;
+using Folio.Reading;
+using Folio.Text;
+using Folio.Tui;
+using Lib = Folio.Data.Library;
+
+namespace Folio;
+
+public static class Program
+{
+    const string Usage = """
+        folio — terminal ebook reader with a library
+
+          folio                 open the library
+          folio PATH            read PATH (added to the library), then show the library
+          folio URL             read a web page
+          folio NUMBER          read book NUMBER from the reading history (see -r)
+          folio PATTERN         read the history entry that best matches PATTERN
+          folio --add DIR...    watch DIR for ebooks (recursive), then open the library
+          folio --folders       list watched folders
+          folio -r, --history   print the reading history
+          folio -d, --dump X    print the text of a book (X: path, number or pattern)
+          folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
+          folio -v, --version
+
+        Formats: epub, epub3, fb2, fb2.zip, mobi, azw, azw3, URL.
+        Library keys: press ? in the library; reader keys: press ? in a book.
+        Data and config.json: {0}
+        """;
+
+    public static int Main(string[] args)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Console.OutputEncoding = Encoding.UTF8;
+
+        if (args.Length > 0 && args[0] is "-h" or "--help" or "/?")
+        {
+            Console.WriteLine(string.Format(Usage, AppPaths.Root));
+            return 0;
+        }
+        if (args.Length > 0 && args[0] is "-v" or "--version")
+        {
+            Console.WriteLine("folio v" + typeof(Program).Assembly.GetName().Version?.ToString(3));
+            return 0;
+        }
+
+        Config cfg;
+        try { cfg = Config.Load(); }
+        catch (InvalidDataException e)
+        {
+            Console.Error.WriteLine("ERROR: bad config: " + e.Message);
+            return 1;
+        }
+
+        using var lib = new Lib { FinishedThreshold = cfg.Setting.FinishedThreshold };
+        string startMessage = "";
+        if (lib.GetMeta("epy_imported") == null && AppPaths.EpyDir is { } epyDir && args.FirstOrDefault() != "--import-epy")
+        {
+            try { startMessage = lib.ImportEpy(epyDir); }
+            catch (Exception e) { startMessage = "Could not import epy data: " + e.Message; lib.SetMeta("epy_imported", "failed"); }
+        }
+
+        string? openFirst = null;
+        if (args.Length > 0)
+        {
+            switch (args[0])
+            {
+                case "--add":
+                    if (args.Length < 2) return Fail("usage: folio --add DIR...");
+                    foreach (var folder in args.Skip(1))
+                    {
+                        try { Console.WriteLine("Watching " + lib.AddFolder(folder)); }
+                        catch (ArgumentException e) { return Fail(e.Message); }
+                    }
+                    break;
+                case "--folders":
+                    foreach (var f in lib.Folders()) Console.WriteLine(f);
+                    return 0;
+                case "-r" or "--history":
+                    PrintHistory(lib);
+                    return 0;
+                case "--import-epy":
+                {
+                    var dir = AppPaths.EpyDir;
+                    if (dir == null) return Fail("no epy data found (~/.epy)");
+                    Console.WriteLine(lib.ImportEpy(dir));
+                    return 0;
+                }
+                case "-d" or "--dump":
+                {
+                    if (args.Length < 2) return Fail("usage: folio --dump PATH|NUMBER|PATTERN");
+                    var target = Resolve(lib, args[1..]);
+                    return target == null ? 1 : Dump(target);
+                }
+                default:
+                    openFirst = Resolve(lib, args);
+                    if (openFirst == null) return 1;
+                    break;
+            }
+        }
+
+        return RunApp(cfg, lib, openFirst, startMessage);
+    }
+
+    static int Fail(string msg)
+    {
+        Console.Error.WriteLine("ERROR: " + msg);
+        return 1;
+    }
+
+    /// <summary>epy's argument rules: a file, a URL, a history number or a pattern.</summary>
+    static string? Resolve(Lib lib, string[] args)
+    {
+        if (args.Length == 1)
+        {
+            var a = args[0];
+            if (int.TryParse(a, out int nth))
+            {
+                var hist = lib.History();
+                if (nth >= 1 && nth <= hist.Count) return hist[nth - 1].Path;
+                Console.Error.WriteLine($"ERROR: #{nth} file not found.");
+                PrintHistory(lib);
+                return null;
+            }
+            if (Ebooks.IsUrl(a)) return a;
+            if (File.Exists(a))
+            {
+                if (!Ebooks.IsSupported(a))
+                {
+                    Console.Error.WriteLine("ERROR: Format not supported. (Supported: epub, fb2, fb2.zip, mobi, azw, azw3)");
+                    return null;
+                }
+                return Path.GetFullPath(a);
+            }
+        }
+        var pattern = string.Join(' ', args);
+        var match = FuzzyMatch(lib.History(), pattern);
+        if (match != null) return match.Path;
+        Console.Error.WriteLine("ERROR: Found no matching ebook from history.");
+        return null;
+    }
+
+    /// <summary>Like epy: difflib's matching blocks between "title - author" and the pattern.</summary>
+    static Book? FuzzyMatch(List<Book> items, string pattern, double threshold = 0.5)
+    {
+        Book? best = null;
+        double bestScore = -1;
+        var p = pattern.ToLowerInvariant();
+        foreach (var b in items)
+        {
+            var s = $"{b.Title} - {b.Author}".ToLowerInvariant();
+            double score = MatchingChars(s, 0, s.Length, p, 0, p.Length) / (double)Math.Max(1, p.Length);
+            if (score > bestScore) { bestScore = score; best = b; }
+        }
+        return bestScore >= threshold ? best : null;
+    }
+
+    static int MatchingChars(string a, int a0, int a1, string b, int b0, int b1)
+    {
+        // longest common substring, then recurse on both sides (SequenceMatcher.get_matching_blocks)
+        int bestI = a0, bestJ = b0, bestK = 0;
+        var prev = new int[b1 - b0 + 1];
+        for (int i = a0; i < a1; i++)
+        {
+            var cur = new int[b1 - b0 + 1];
+            for (int j = b0; j < b1; j++)
+            {
+                if (a[i] != b[j]) continue;
+                int k = cur[j - b0 + 1] = prev[j - b0] + 1;
+                if (k > bestK) { bestK = k; bestI = i - k + 1; bestJ = j - k + 1; }
+            }
+            prev = cur;
+        }
+        if (bestK == 0) return 0;
+        return bestK + MatchingChars(a, a0, bestI, b, b0, bestJ) + MatchingChars(a, bestI + bestK, a1, b, bestJ + bestK, b1);
+    }
+
+    static void PrintHistory(Lib lib)
+    {
+        var items = lib.History();
+        if (items.Count == 0)
+        {
+            Console.WriteLine("No Reading History.");
+            return;
+        }
+        Console.WriteLine("Reading History:");
+        int dig = (items.Count + 1).ToString().Length;
+        int cols = 80;
+        try { cols = Console.WindowWidth; } catch (IOException) { }
+        for (int i = 0; i < items.Count; i++)
+        {
+            var b = items[i];
+            string pct = (b.Progress is { } p ? $"{(int)(p * 100)}%" : "N/A").PadLeft(4);
+            string when = b.LastRead!.Value.ToString("hh:mmtt MMM dd", CultureInfo.InvariantCulture);
+            string file = AppPaths.ShortPath(b.Path);
+            string name = b.Title != null && b.Author != null ? $"{b.Title} - {b.Author} ({file})"
+                : b.Title == null && b.Author != null ? $"{file} - {b.Author}" : file;
+            Console.WriteLine($"{(i + 1).ToString().PadLeft(dig)} {TextWidth.Fit($"{pct} {when}: {name}", cols - dig - 2, pad: false)}");
+        }
+    }
+
+    static int Dump(string path)
+    {
+        try
+        {
+            using var book = Ebooks.Open(path);
+            using var stdout = Console.OpenStandardOutput();
+            for (int i = 0; i < book.ChapterCount; i++)
+            {
+                var bytes = Encoding.UTF8.GetBytes(book.LoadChapter(i).PlainText());
+                stdout.Write(bytes);
+            }
+            return 0;
+        }
+        catch (BookException e)
+        {
+            return Fail(e.Message);
+        }
+    }
+
+    // ------------------------------------------------------------------ app
+    static int RunApp(Config cfg, Lib lib, string? openFirst, string startMessage)
+    {
+        var term = new Terminal();
+        try
+        {
+            term.Enter();
+            var scr = new Screen(term)
+            {
+                TrueColor = !cfg.Setting.Colors256 && Environment.GetEnvironmentVariable("FOLIO_COLORS") is not ("256" or "8bit"),
+            };
+            string message = startMessage;
+            string? select = null;
+            if (openFirst != null)
+            {
+                lib.UpsertBook(openFirst, unhide: true);
+                var error = ReadBook(term, scr, cfg, lib, openFirst);
+                select = Lib.PathKey(openFirst);
+                if (error != null) message = error;
+            }
+
+            var view = new LibraryView(term, scr, lib, cfg.Setting, select);
+            if (lib.Folders().Count > 0) view.Rescan();
+            view.Message = message;
+            view.Reload(select);
+            while (true)
+            {
+                var chosen = view.Run();
+                if (chosen == null) break;
+                var error = ReadBook(term, scr, cfg, lib, chosen);
+                view.Reload(Lib.PathKey(chosen));
+                view.Message = error ?? "";
+            }
+            return 0;
+        }
+        catch (Exception e)
+        {
+            term.Leave();
+            Console.Error.WriteLine("folio crashed: " + e);
+            return 2;
+        }
+        finally
+        {
+            term.Leave();
+        }
+    }
+
+    /// <summary>Open and read one book; returns an error message, or null.</summary>
+    static string? ReadBook(Terminal term, Screen scr, Config cfg, Lib lib, string path)
+    {
+        scr.Resize();
+        scr.Base = Style.Default;
+        scr.Clear();
+        int mid = (scr.Rows - 1) / 2;
+        scr.Put(mid, 0, TextWidth.Center("⌛", scr.Cols));
+        scr.Put(mid + 1, 0, TextWidth.Center("initializing ebook", scr.Cols));
+        scr.Flush();
+
+        IEbook book;
+        try
+        {
+            book = Ebooks.Open(path);
+        }
+        catch (BookException e)
+        {
+            return e.Message.Replace('\n', ' ');
+        }
+        using (book)
+        {
+            if (book.ChapterCount == 0) return "The book has no readable contents";
+            lib.UpsertBook(path, unhide: true);
+            try
+            {
+                new ReaderView(term, scr, cfg, lib, book).Run();
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // a broken book must not take the library down with it
+                return "Reader error: " + e.Message.Replace('\n', ' ');
+            }
+        }
+        return null;
+    }
+}

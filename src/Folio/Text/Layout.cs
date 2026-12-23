@@ -1,0 +1,325 @@
+using System.Text;
+
+namespace Folio.Text;
+
+public enum LineKind : byte { Text, Heading, Image, Blank, Decoration }
+
+public sealed class Line
+{
+    public static readonly Line Empty = new("", null, LineKind.Blank);
+
+    public readonly string Text;
+    public readonly TextStyle[]? Styles; // per UTF-16 char of Text
+    public readonly LineKind Kind;
+    public string? ImageSrc;
+    public int Chapter; // chapter it came from (matters when chapters are joined)
+
+    public Line(string text, TextStyle[]? styles, LineKind kind)
+    {
+        Text = text;
+        Styles = styles;
+        Kind = kind;
+    }
+
+    public int Letters => Kind is LineKind.Image or LineKind.Decoration or LineKind.Blank ? 0 : Document.CountLetters(Text);
+
+    public TextStyle StyleAt(int i) =>
+        Kind == LineKind.Heading || Kind == LineKind.Image ? TextStyle.Bold | (Styles != null && i < Styles.Length ? Styles[i] : 0)
+        : Styles != null && i < Styles.Length ? Styles[i] : TextStyle.None;
+
+    public override string ToString() => Text;
+}
+
+/// <summary>A chapter wrapped to a text width.</summary>
+public sealed class Layout
+{
+    public readonly List<Line> Lines = new();
+    /// <summary>anchor id → row.</summary>
+    public readonly Dictionary<string, int> Anchors = new(StringComparer.Ordinal);
+    public int Width { get; private set; }
+
+    public int Count => Lines.Count;
+
+    public static Layout Build(Document doc, int width, int chapter = 0)
+    {
+        var lay = new Layout { Width = width };
+        var blockRow = new int[doc.Blocks.Count + 1];
+        bool lastBlank = true; // no blank line at the very top
+
+        void Add(Line l)
+        {
+            l.Chapter = chapter;
+            if (l.Kind == LineKind.Blank)
+            {
+                if (lastBlank) return;
+                lastBlank = true;
+            }
+            else lastBlank = false;
+            lay.Lines.Add(l);
+        }
+
+        for (int bi = 0; bi < doc.Blocks.Count; bi++)
+        {
+            var b = doc.Blocks[bi];
+            blockRow[bi] = lay.Lines.Count;
+            switch (b.Kind)
+            {
+                case BlockKind.Blank:
+                    // explicit spacer: always shows, even after another blank line
+                    lastBlank = false;
+                    Add(new Line("", null, LineKind.Blank));
+                    break;
+                case BlockKind.Image:
+                {
+                    var l = new Line(TextWidth.Center("[IMAGE]", width), null, LineKind.Image) { ImageSrc = b.ImageSrc };
+                    Add(l);
+                    break;
+                }
+                case BlockKind.Heading:
+                    foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, "", ""))
+                    {
+                        int pad = Math.Max(0, (width - TextWidth.Of(text)) / 2);
+                        Add(new Line(new string(' ', pad) + text, Shift(styles, pad, text.Length), LineKind.Heading));
+                    }
+                    break;
+                case BlockKind.Pre:
+                {
+                    string ind = "   ";
+                    foreach (var raw in SplitLines(b.Text, b.Styles))
+                        foreach (var (text, styles) in HardWrap(raw.text, raw.styles, Math.Max(10, width - ind.Length)))
+                            Add(new Line(ind + text, Shift(styles, ind.Length, text.Length), LineKind.Text));
+                    break;
+                }
+                default:
+                {
+                    string first = "", rest = "";
+                    int depth = Math.Min(b.Depth, Math.Max(0, (width - 20) / 3));
+                    if (b.Kind == BlockKind.Indent)
+                        first = rest = new string(' ', 3 * (depth + 1));
+                    else if (b.Kind == BlockKind.Bullet)
+                    {
+                        first = new string(' ', 3 * depth) + " - ";
+                        rest = new string(' ', 3 * (depth + 1));
+                    }
+                    foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, first, rest))
+                        Add(new Line(text, styles, LineKind.Text));
+                    break;
+                }
+            }
+            if (b.GapAfter) Add(Line.Empty);
+        }
+        blockRow[doc.Blocks.Count] = lay.Lines.Count;
+
+        // chapter suffix, like epy
+        if (lay.Lines.Count > 0 && lay.Lines[^1].Kind != LineKind.Blank) Add(Line.Empty);
+        Add(new Line(TextWidth.Center("***", width), null, LineKind.Decoration));
+
+        foreach (var (id, bi) in doc.Anchors)
+            lay.Anchors[id] = Math.Min(blockRow[Math.Min(bi, doc.Blocks.Count)], lay.Lines.Count - 1);
+        return lay;
+    }
+
+    static TextStyle[]? Shift(TextStyle[]? styles, int by, int len)
+    {
+        if (styles == null || by == 0) return styles;
+        var r = new TextStyle[by + len];
+        Array.Copy(styles, 0, r, by, Math.Min(len, styles.Length));
+        return r;
+    }
+
+    static IEnumerable<(string text, TextStyle[]? styles)> SplitLines(string text, TextStyle[]? styles)
+    {
+        int start = 0;
+        for (int i = 0; i <= text.Length; i++)
+        {
+            if (i == text.Length || text[i] == '\n')
+            {
+                yield return (text[start..i], styles == null ? null : styles[start..i]);
+                start = i + 1;
+            }
+        }
+    }
+
+    static IEnumerable<(string, TextStyle[]?)> HardWrap(string text, TextStyle[]? styles, int width)
+    {
+        if (text.Length == 0) { yield return ("", null); yield break; }
+        int start = 0, w = 0, i = 0;
+        while (i < text.Length)
+        {
+            int cw = RuneAt(text, i, text.Length, out int len);
+            if (w + cw > width && i > start)
+            {
+                yield return (text[start..i], styles?[start..i]);
+                start = i;
+                w = 0;
+            }
+            w += cw;
+            i += len;
+        }
+        yield return (text[start..], styles?[start..]);
+    }
+
+    /// <summary>
+    /// Greedy word wrap by display width. Styles travel with the characters;
+    /// line-break spaces are dropped. Long words are split (after a hyphen when possible).
+    /// </summary>
+    public static List<(string text, TextStyle[]? styles)> Wrap(string text, TextStyle[]? styles, int width, string firstPrefix, string restPrefix)
+    {
+        var result = new List<(string, TextStyle[]?)>();
+        var line = new StringBuilder();
+        var lstyles = new List<TextStyle>();
+        int lw = 0;
+        string prefix = firstPrefix;
+
+        void StartLine()
+        {
+            line.Clear();
+            lstyles.Clear();
+            line.Append(prefix);
+            for (int k = 0; k < prefix.Length; k++) lstyles.Add(TextStyle.None);
+            lw = TextWidth.Of(prefix);
+        }
+
+        void Emit()
+        {
+            string s = line.ToString().TrimEnd(' ');
+            result.Add((s, styles == null ? null : lstyles.GetRange(0, s.Length).ToArray()));
+            prefix = restPrefix;
+            StartLine();
+        }
+
+        void Append(int from, int to)
+        {
+            line.Append(text, from, to - from);
+            for (int k = from; k < to; k++) lstyles.Add(styles != null && k < styles.Length ? styles[k] : TextStyle.None);
+        }
+
+        StartLine();
+        bool lineHasWord = false;
+        int i = 0;
+        while (i < text.Length)
+        {
+            // next word [ws, we) and the space before it [i, ws)
+            int ws = i;
+            while (ws < text.Length && text[ws] == ' ') ws++;
+            if (ws >= text.Length) break;
+            int we = ws;
+            while (we < text.Length && text[we] != ' ') we++;
+
+            int wordW = SpanWidth(text, ws, we);
+            int spaceW = lineHasWord ? 1 : 0;
+            int avail = width - lw;
+
+            if (wordW + spaceW <= avail)
+            {
+                if (lineHasWord) Append(ws - 1, ws); // keep the space's style
+                Append(ws, we);
+                lw += wordW + spaceW;
+                lineHasWord = true;
+                i = we;
+                continue;
+            }
+
+            // does not fit: try splitting after a hyphen on this line
+            if (lineHasWord)
+            {
+                int cut = HyphenCut(text, ws, we, avail - 1);
+                if (cut > ws)
+                {
+                    Append(ws - 1, ws);
+                    Append(ws, cut);
+                    Emit();
+                    lineHasWord = false;
+                    i = cut;
+                    goto restOfWord; // the rest of the word goes on the fresh line
+                }
+                Emit();
+                lineHasWord = false;
+            }
+            i = ws;
+
+        restOfWord:
+            // word on an empty line: if still too long, break it hard (prefer hyphen)
+            {
+                int start = i;
+                int end = we;
+                while (start < end)
+                {
+                    int room = width - lw;
+                    int w = SpanWidth(text, start, end);
+                    if (w <= room)
+                    {
+                        Append(start, end);
+                        lw += w;
+                        lineHasWord = true;
+                        start = end;
+                        break;
+                    }
+                    int cut = HyphenCut(text, start, end, room);
+                    if (cut <= start) cut = CutAt(text, start, end, Math.Max(1, room));
+                    Append(start, cut);
+                    Emit();
+                    lineHasWord = false;
+                    start = cut;
+                }
+                i = end;
+            }
+        }
+        if (lineHasWord || result.Count == 0) Emit();
+        return result;
+    }
+
+    /// <summary>Display width of the char (or surrogate pair) at <paramref name="i"/>.</summary>
+    static int RuneAt(string s, int i, int end, out int len)
+    {
+        char c = s[i];
+        if (char.IsHighSurrogate(c) && i + 1 < end && char.IsLowSurrogate(s[i + 1]))
+        {
+            len = 2;
+            return TextWidth.Of(new Rune(c, s[i + 1]));
+        }
+        len = 1;
+        return char.IsSurrogate(c) ? 1 : TextWidth.Of(new Rune(c));
+    }
+
+    static int SpanWidth(string s, int from, int to)
+    {
+        int w = 0;
+        for (int i = from; i < to;)
+        {
+            w += RuneAt(s, i, to, out int len);
+            i += len;
+        }
+        return w;
+    }
+
+    /// <summary>Index just after the last hyphen in [from, to) whose prefix fits in <paramref name="room"/> columns.</summary>
+    static int HyphenCut(string s, int from, int to, int room)
+    {
+        int best = -1;
+        int w = 0;
+        for (int i = from; i < to - 1; i++)
+        {
+            w += char.IsLowSurrogate(s[i]) ? 0 : char.IsHighSurrogate(s[i]) ? 1 : TextWidth.Of(new Rune(s[i]));
+            if (w > room) break;
+            // a hyphen between letters, as textwrap's break_on_hyphens
+            if ((s[i] == '-' || s[i] == '\u2010') && i > from && char.IsLetterOrDigit(s[i - 1]) && char.IsLetterOrDigit(s[i + 1]))
+                best = i + 1;
+        }
+        return best;
+    }
+
+    static int CutAt(string s, int from, int to, int room)
+    {
+        int w = 0;
+        int i = from;
+        while (i < to)
+        {
+            int cw = RuneAt(s, i, to, out int len);
+            if (w + cw > room && i > from) break;
+            w += cw;
+            i += len;
+        }
+        return i;
+    }
+}

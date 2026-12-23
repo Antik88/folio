@@ -1,0 +1,275 @@
+using System.Text;
+using Folio.Text;
+
+namespace Folio.Tui;
+
+[Flags]
+public enum Attr : byte
+{
+    None = 0,
+    Bold = 1,
+    Dim = 2,
+    Italic = 4,
+    Underline = 8,
+    Reverse = 16,
+}
+
+/// <summary>
+/// Colours: -1 is the terminal default, 0..255 the xterm palette,
+/// and <see cref="Rgb"/> values 24-bit colour.
+/// </summary>
+public readonly record struct Style
+{
+    // stored +1 so that default(Style) means "terminal default colours", not black
+    readonly int _fg, _bg;
+
+    public Style(int Fg = -1, int Bg = -1, Attr Attr = Attr.None)
+    {
+        _fg = Fg + 1;
+        _bg = Bg + 1;
+        this.Attr = Attr;
+    }
+
+    public int Fg { get => _fg - 1; init => _fg = value + 1; }
+    public int Bg { get => _bg - 1; init => _bg = value + 1; }
+    public Attr Attr { get; init; }
+
+    public const int RgbFlag = 0x1000000;
+    public static int Rgb(int r, int g, int b) => RgbFlag | (r << 16) | (g << 8) | b;
+    public static readonly Style Default = new();
+
+    public Style With(Attr a) => this with { Attr = Attr | a };
+    public Style Fore(int fg) => this with { Fg = fg };
+}
+
+/// <summary>
+/// An off-screen grid of cells; <see cref="Flush"/> writes only what changed
+/// since the last frame, in one write, so redraws do not flicker.
+/// </summary>
+public sealed class Screen
+{
+    struct Cell
+    {
+        public string Ch; // "" = right half of a wide character
+        public Style St;
+
+        public bool Same(in Cell o) => Ch == o.Ch && St == o.St;
+    }
+
+    readonly Terminal _term;
+    Cell[] _back = [];
+    Cell[] _front = [];
+    bool _full = true;
+
+    public int Rows { get; private set; }
+    public int Cols { get; private set; }
+
+    /// <summary>Colours used where a style says "default" (the reader's colour themes).</summary>
+    public Style Base { get; set; } = Style.Default;
+
+    public bool TrueColor { get; set; } = true;
+    public (int y, int x)? Cursor { get; set; }
+
+    public Screen(Terminal term)
+    {
+        _term = term;
+        Resize();
+    }
+
+    public bool Resize()
+    {
+        var (rows, cols) = _term.Size;
+        if (rows == Rows && cols == Cols && _back.Length == rows * cols) return false;
+        Rows = Math.Max(1, rows);
+        Cols = Math.Max(1, cols);
+        _back = new Cell[Rows * Cols];
+        _front = new Cell[Rows * Cols];
+        _full = true;
+        Clear();
+        return true;
+    }
+
+    /// <summary>Repaint everything on the next flush (Ctrl-L, after external programs).</summary>
+    public void Invalidate() => _full = true;
+
+    public void Clear()
+    {
+        var c = new Cell { Ch = " ", St = Base };
+        Array.Fill(_back, c);
+        Cursor = null;
+    }
+
+    Style Merge(Style s) => new(s.Fg == -1 ? Base.Fg : s.Fg, s.Bg == -1 ? Base.Bg : s.Bg, s.Attr | Base.Attr);
+
+    /// <summary>Write text at (y, x); returns the column after it. Clipped at the right edge.</summary>
+    public int Put(int y, int x, string s, Style style = default)
+    {
+        if (y < 0 || y >= Rows || s.Length == 0) return x;
+        style = Merge(style);
+        foreach (var r in s.EnumerateRunes())
+        {
+            if (x >= Cols) break;
+            int w = TextWidth.Of(r);
+            if (w == 0)
+            {
+                // combining mark: join the previous cell
+                if (x > 0 && x - 1 < Cols && r.Value >= 0x20)
+                {
+                    ref var prev = ref _back[y * Cols + x - 1];
+                    if (prev.Ch.Length > 0) prev.Ch += r.ToString();
+                }
+                continue;
+            }
+            if (x < 0) { x += w; continue; }
+            if (w == 2 && x + 1 >= Cols)
+            {
+                Set(y, x, " ", style);
+                x++;
+                break;
+            }
+            string ch = r.Value < 0x20 || r.Value == 0x7F ? " " : r.ToString();
+            Set(y, x, ch, style);
+            if (w == 2) Set(y, x + 1, "", style);
+            x += w;
+        }
+        return x;
+    }
+
+    void Set(int y, int x, string ch, Style st)
+    {
+        int i = y * Cols + x;
+        // breaking up a wide character: blank its other half
+        if (_back[i].Ch.Length == 0 && ch.Length > 0 && x > 0) _back[i - 1].Ch = " ";
+        else if (ch.Length > 0 && x + 1 < Cols && _back[i + 1].Ch.Length == 0 && _back[i].Ch.Length > 0 && TextWidth.Of(_back[i].Ch) == 2)
+            _back[i + 1].Ch = " ";
+        _back[i].Ch = ch;
+        _back[i].St = st;
+    }
+
+    public void Fill(int y, int x, int width, Style style, char ch = ' ')
+    {
+        if (y < 0 || y >= Rows) return;
+        style = Merge(style);
+        for (int i = Math.Max(0, x); i < Math.Min(Cols, x + width); i++) Set(y, i, ch.ToString(), style);
+    }
+
+    /// <summary>Change the style of cells already written (like curses chgat).</summary>
+    public void Restyle(int y, int x, int width, Func<Style, Style> f)
+    {
+        if (y < 0 || y >= Rows) return;
+        for (int i = Math.Max(0, x); i < Math.Min(Cols, x + width); i++)
+            _back[y * Cols + i].St = f(_back[y * Cols + i].St);
+    }
+
+    /// <summary>A 24-bit coloured cell, e.g. a half-block pixel pair.</summary>
+    public void PutPixel(int y, int x, string ch, int fgRgb, int bgRgb)
+    {
+        if (y < 0 || y >= Rows || x < 0 || x >= Cols) return;
+        Set(y, x, ch, new Style(fgRgb, bgRgb));
+    }
+
+    public void Box(int y, int x, int h, int w, Style style)
+    {
+        if (h < 2 || w < 2) return;
+        Put(y, x, "┌" + new string('─', w - 2) + "┐", style);
+        for (int i = 1; i < h - 1; i++)
+        {
+            Put(y + i, x, "│", style);
+            Fill(y + i, x + 1, w - 2, style);
+            Put(y + i, x + w - 1, "│", style);
+        }
+        Put(y + h - 1, x, "└" + new string('─', w - 2) + "┘", style);
+    }
+
+    public void Flush()
+    {
+        var sb = new StringBuilder(_full ? Rows * Cols * 2 : 256);
+        sb.Append("\x1b[?25l");
+        if (_full) sb.Append("\x1b[0m\x1b[2J");
+        Style? cur = null;
+        int cy = -1, cx = -1;
+        for (int y = 0; y < Rows; y++)
+        {
+            for (int x = 0; x < Cols; x++)
+            {
+                int i = y * Cols + x;
+                ref var c = ref _back[i];
+                // the bottom-right cell would scroll some terminals
+                if (y == Rows - 1 && x == Cols - 1) continue;
+                if (!_full && c.Same(_front[i])) continue;
+                if (c.Ch.Length == 0)
+                {
+                    // right half of a wide char: drawn with its left half
+                    if (x > 0 && _back[i - 1].Ch.Length > 0 && TextWidth.Of(_back[i - 1].Ch) == 2) continue;
+                    c.Ch = " ";
+                }
+                bool wide = TextWidth.Of(c.Ch) == 2;
+                if (wide && x + 1 < Cols && y == Rows - 1 && x + 1 == Cols - 1) continue;
+                if (cy != y || cx != x) sb.Append("\x1b[").Append(y + 1).Append(';').Append(x + 1).Append('H');
+                if (cur != c.St)
+                {
+                    AppendSgr(sb, c.St);
+                    cur = c.St;
+                }
+                sb.Append(c.Ch);
+                cy = y;
+                cx = x + (wide ? 2 : 1);
+                if (wide && x + 1 < Cols)
+                {
+                    // the right half changed along with the left one
+                    _front[i + 1] = _back[i + 1];
+                }
+            }
+        }
+        sb.Append("\x1b[0m");
+        if (Cursor is { } p)
+            sb.Append("\x1b[").Append(p.y + 1).Append(';').Append(p.x + 1).Append("H\x1b[?25h");
+        Array.Copy(_back, _front, _back.Length);
+        _full = false;
+        _term.Write(sb.ToString());
+    }
+
+    void AppendSgr(StringBuilder sb, Style s)
+    {
+        sb.Append("\x1b[0");
+        if ((s.Attr & Attr.Bold) != 0) sb.Append(";1");
+        if ((s.Attr & Attr.Dim) != 0) sb.Append(";2");
+        if ((s.Attr & Attr.Italic) != 0) sb.Append(";3");
+        if ((s.Attr & Attr.Underline) != 0) sb.Append(";4");
+        if ((s.Attr & Attr.Reverse) != 0) sb.Append(";7");
+        AppendColor(sb, s.Fg, fg: true);
+        AppendColor(sb, s.Bg, fg: false);
+        sb.Append('m');
+    }
+
+    void AppendColor(StringBuilder sb, int c, bool fg)
+    {
+        if (c < 0) return;
+        if ((c & Style.RgbFlag) != 0)
+        {
+            int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+            if (TrueColor) sb.Append(fg ? ";38;2;" : ";48;2;").Append(r).Append(';').Append(g).Append(';').Append(b);
+            else sb.Append(fg ? ";38;5;" : ";48;5;").Append(To256(r, g, b));
+            return;
+        }
+        if (c < 8) sb.Append(';').Append((fg ? 30 : 40) + c);
+        else if (c < 16) sb.Append(';').Append((fg ? 90 : 100) + c - 8);
+        else sb.Append(fg ? ";38;5;" : ";48;5;").Append(c);
+    }
+
+    static readonly int[] Cube = [0, 95, 135, 175, 215, 255];
+
+    public static int To256(int r, int g, int b)
+    {
+        static int Idx(int v) => v < 48 ? 0 : v < 115 ? 1 : (v - 35) / 40;
+        int ri = Idx(r), gi = Idx(g), bi = Idx(b);
+        int cube = 16 + 36 * ri + 6 * gi + bi;
+        int grey = (r + g + b) / 3;
+        int gIdx = grey > 238 ? 23 : Math.Max(0, (grey - 3) / 10);
+        int gv = 8 + 10 * gIdx;
+        int dCube = Sq(r - Cube[ri]) + Sq(g - Cube[gi]) + Sq(b - Cube[bi]);
+        int dGrey = Sq(r - gv) + Sq(g - gv) + Sq(b - gv);
+        return dGrey < dCube ? 232 + gIdx : cube;
+        static int Sq(int v) => v * v;
+    }
+}

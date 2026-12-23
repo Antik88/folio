@@ -1,0 +1,983 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using Folio.Data;
+using Folio.Formats;
+using Folio.Text;
+using Folio.Tui;
+using Lib = Folio.Data.Library;
+
+namespace Folio.Reading;
+
+/// <summary>The reader: epy's keys and behaviour, drawn with our own screen.</summary>
+public sealed class ReaderView
+{
+    const int SpreadLeft = 10, SpreadMiddle = 7, SpreadRight = 10;
+    const int MinSpreadCols = SpreadLeft + 22 + SpreadMiddle + 22 + SpreadRight;
+
+    readonly Terminal _term;
+    readonly Screen _scr;
+    readonly Settings _set;
+    readonly Keymap _km;
+    readonly Lib _lib;
+    readonly IEbook _book;
+    readonly string _key;
+    readonly Windows _win;
+    readonly bool _seamless;
+
+    // parsed chapters (shared with the letter-counting task)
+    readonly Document?[] _docs;
+    readonly Task _counting;
+    readonly CancellationTokenSource _cts = new();
+    long[]? _cumLetters; // letters before each chapter
+    long _totalLetters;
+
+    // the current view: one chapter, or the whole book when seamless
+    List<Line> _lines = new();
+    long[] _prefix = [0]; // letters in _lines[0..i)
+    readonly Dictionary<(int, string), int> _anchors = new();
+    int[] _chapterStart = [0];
+    int _firstChapter; // chapter of _lines[0]
+    int _viewWidth = -1;
+    int _viewChapter = -1;
+
+    int _chapter, _row, _width, _singleWidth;
+    int _spread;
+    int _theme;
+    bool _showProgress;
+    string _count = "";
+    int? _checkpoint;
+    string? _status;
+    double? _progress;
+    readonly Dictionary<char, ReadingState> _marks = new();
+
+    // search
+    Regex? _search;
+    string _searchText = "";
+    bool _searchForward = true;
+    List<(int row, int col, int len)>? _found;
+    int _foundIndex = -1;
+
+    // reading time
+    readonly DateTime _started = DateTime.Now;
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    double _lastKeyAt;
+    double _active;
+    readonly double? _progressAtStart;
+
+    readonly List<string> _tempFiles = new();
+    Speaker? _speaker;
+    bool _speaking;
+
+    public ReaderView(Terminal term, Screen scr, Config cfg, Lib lib, IEbook book)
+    {
+        _term = term;
+        _scr = scr;
+        _set = cfg.Setting;
+        _km = cfg.Keys;
+        _lib = lib;
+        _book = book;
+        _key = Lib.PathKey(book.Path);
+        _seamless = _set.SeamlessBetweenChapters;
+        _showProgress = _set.ShowProgressIndicator;
+        _spread = _set.StartWithDoubleSpread ? 2 : 1;
+        _theme = Math.Clamp(_set.ColorTheme, 0, 2);
+        _win = new Windows(term, scr, _km, () => Render(flush: false));
+        _docs = new Document?[book.ChapterCount];
+        _progressAtStart = lib.ProgressOf(_key);
+        _counting = Task.Run(CountLetters);
+    }
+
+    int Rows => _scr.Rows;
+    int Cols => _scr.Cols;
+    int TextRows => Math.Max(1, _scr.Rows - 1);
+    int Page => TextRows * _spread;
+
+    // ---------------------------------------------------------------- data
+    Document Doc(int i)
+    {
+        var d = Volatile.Read(ref _docs[i]);
+        if (d != null) return d;
+        try
+        {
+            d = _book.LoadChapter(i);
+        }
+        catch (Exception e)
+        {
+            var b = new DocumentBuilder();
+            b.Text($"[Error reading this chapter: {e.Message}]");
+            d = b.Finish();
+        }
+        Interlocked.CompareExchange(ref _docs[i], d, null);
+        return _docs[i]!;
+    }
+
+    void CountLetters()
+    {
+        var cum = new long[_docs.Length + 1];
+        for (int i = 0; i < _docs.Length; i++)
+        {
+            if (_cts.IsCancellationRequested) return;
+            cum[i + 1] = cum[i] + Doc(i).Letters;
+        }
+        _totalLetters = Math.Max(1, cum[^1]);
+        Volatile.Write(ref _cumLetters, cum);
+    }
+
+    void BuildView(int chapter, int width)
+    {
+        if (_seamless)
+        {
+            if (_viewWidth == width && _lines.Count > 0) return;
+            var lines = new List<Line>();
+            _anchors.Clear();
+            _chapterStart = new int[_docs.Length + 1];
+            for (int i = 0; i < _docs.Length; i++)
+            {
+                if (Volatile.Read(ref _docs[i]) == null) Loader($"loading contents ({i + 1}/{_docs.Length})");
+                _chapterStart[i] = lines.Count;
+                var lay = Layout.Build(Doc(i), width, i);
+                foreach (var (id, r) in lay.Anchors) _anchors[(i, id)] = lines.Count + r;
+                lines.AddRange(lay.Lines);
+            }
+            _chapterStart[^1] = lines.Count;
+            _lines = lines;
+            _firstChapter = 0;
+        }
+        else
+        {
+            if (_viewWidth == width && _viewChapter == chapter) return;
+            if (Volatile.Read(ref _docs[chapter]) == null) Loader("loading contents");
+            var lay = Layout.Build(Doc(chapter), width, chapter);
+            _lines = lay.Lines;
+            _anchors.Clear();
+            foreach (var (id, r) in lay.Anchors) _anchors[(chapter, id)] = r;
+            _chapterStart = [0, _lines.Count];
+            _firstChapter = chapter;
+        }
+        _viewWidth = width;
+        _viewChapter = chapter;
+        _prefix = new long[_lines.Count + 1];
+        for (int i = 0; i < _lines.Count; i++) _prefix[i + 1] = _prefix[i] + _lines[i].Letters;
+    }
+
+    /// <summary>First and end row of a chapter inside the current view (null when not in view).</summary>
+    (int start, int end)? ChapterRows(int chapter)
+    {
+        if (_seamless) return (_chapterStart[chapter], _chapterStart[chapter + 1]);
+        return chapter == _firstChapter ? (0, _lines.Count) : null;
+    }
+
+    int CurrentChapter => _seamless ? ChapterAt(_row) : _chapter;
+
+    int ChapterAt(int row)
+    {
+        if (!_seamless) return _chapter;
+        int lo = 0, hi = _docs.Length - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (_chapterStart[mid] <= row) lo = mid; else hi = mid - 1;
+        }
+        return lo;
+    }
+
+    /// <summary>Go to a place: loads the chapter if needed. <paramref name="row"/> is relative to the chapter.</summary>
+    void Go(int chapter, int row = 0, double? rel = null, string? section = null)
+    {
+        chapter = Math.Clamp(chapter, 0, _docs.Length - 1);
+        _chapter = chapter;
+        BuildView(chapter, _width);
+        var (start, end) = ChapterRows(chapter)!.Value;
+        int lines = Math.Max(1, end - start);
+        int r;
+        if (section != null && _anchors.TryGetValue((chapter, section), out var a)) r = a - start;
+        else if (rel != null) r = (int)Math.Round(rel.Value * lines);
+        else if (row < 0) r = Math.Max(0, lines + row);
+        else r = row;
+        _row = Math.Clamp(start + r, 0, Math.Max(0, _lines.Count - 1));
+        _found = null;
+    }
+
+    ReadingState State()
+    {
+        int ch = CurrentChapter;
+        var (start, end) = ChapterRows(ch) ?? (0, _lines.Count);
+        int rowIn = _row - start;
+        return new ReadingState(ch, _singleWidth, rowIn, (double)rowIn / Math.Max(1, end - start));
+    }
+
+    double? Progress()
+    {
+        var cum = Volatile.Read(ref _cumLetters);
+        if (cum == null || _lines.Count == 0) return null;
+        int upto = Math.Clamp(_row + Page - 1, 0, _lines.Count);
+        return (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters;
+    }
+
+    void Save()
+    {
+        if (_lines.Count == 0) return;
+        try { _counting.Wait(TimeSpan.FromSeconds(30)); } catch (AggregateException) { }
+        _progress = Progress() ?? _progress;
+        _lib.SaveReadingState(_key, _book.Path, State(), _progress, _book.Meta);
+    }
+
+    // ---------------------------------------------------------------- run
+    public void Run()
+    {
+        _scr.Resize();
+        var saved = _lib.GetReadingState(_key);
+        _singleWidth = saved?.TextWidth > 0 ? saved.TextWidth : _set.DefaultTextWidth;
+        bool useRel = saved?.TextWidth is null or 0;
+        if (Cols <= _singleWidth + 4)
+        {
+            _singleWidth = Math.Max(20, Cols - 4);
+            useRel = true;
+        }
+        _width = _singleWidth;
+        if (_spread == 2 && !SetSpread(2)) _spread = 1;
+        if (saved != null && saved.Chapter < _docs.Length)
+            Go(saved.Chapter, saved.Row, useRel ? saved.RelPctg : null);
+        else
+            Go(0);
+
+        try
+        {
+            Loop();
+        }
+        finally
+        {
+            Save();
+            _active += Math.Min(_clock.Elapsed.TotalSeconds - _lastKeyAt, _set.IdleMinutes * 60.0);
+            _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
+            _cts.Cancel();
+            _speaker?.Stop();
+            _speaker?.Cleanup();
+            foreach (var f in _tempFiles) try { File.Delete(f); } catch (Exception) { }
+        }
+    }
+
+    /// <summary>Main key loop; returns when the user leaves the book.</summary>
+    void Loop()
+    {
+        Key? pending = null;
+        while (true)
+        {
+            Key k;
+            if (pending is { } p)
+            {
+                k = p;
+                pending = null;
+            }
+            else
+            {
+                Render();
+                if (_speaking)
+                {
+                    k = Speak();
+                    if (k == Key.None) continue;
+                }
+                else
+                {
+                    // redraw once the letter count arrives so the % shows up
+                    bool shownProgress = Volatile.Read(ref _cumLetters) != null;
+                    k = _term.ReadKey(wake: () => !shownProgress && Volatile.Read(ref _cumLetters) != null);
+                }
+                Tick();
+                if (k == Key.Wake) continue;
+            }
+
+            if (_checkpoint != null) _checkpoint = null;
+            _status = null;
+
+            if (k.IsDigit)
+            {
+                _count += k.Name;
+                continue;
+            }
+            int count = _count.Length > 0 ? int.Parse(_count.Length > 6 ? _count[..6] : _count) : 1;
+            bool hadCount = _count.Length > 0;
+            string countText = _count;
+            _count = "";
+
+            if (k == Key.Resize)
+            {
+                OnResize();
+                continue;
+            }
+            if (_km.Is("Quit", k))
+            {
+                if (k.Name == "<Esc>" && (hadCount || _found != null))
+                {
+                    _found = null;
+                    continue;
+                }
+                return;
+            }
+            if (_km.Is("Library", k)) return;
+
+            pending = Handle(k, count, hadCount, countText);
+        }
+    }
+
+    void Tick()
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        _active += Math.Min(now - _lastKeyAt, _set.IdleMinutes * 60.0);
+        _lastKeyAt = now;
+    }
+
+    /// <summary>One command. May return a key to process next (windows hand keys back).</summary>
+    Key? Handle(Key k, int count, bool hadCount, string countText)
+    {
+        int last = _docs.Length - 1;
+        int total = _lines.Count;
+
+        if (_km.Is("ScrollDown", k))
+        {
+            if (_spread == 2) return new Key(_km.First("PageDown"));
+            if (count > 1) _checkpoint = _row + TextRows - 1;
+            ScrollDown(count);
+        }
+        else if (_km.Is("ScrollUp", k))
+        {
+            if (_spread == 2) return new Key(_km.First("PageUp"));
+            if (count > 1) _checkpoint = _row - 1;
+            ScrollUp(count);
+        }
+        else if (_km.Is("HalfScreenDown", k)) ScrollDown(Math.Max(1, TextRows / 2) * count);
+        else if (_km.Is("HalfScreenUp", k)) ScrollUp(Math.Max(1, TextRows / 2) * count);
+        else if (_km.Is("PageDown", k))
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (_lines.Count - _row > Page) _row += Page;
+                else if (!_seamless && _chapter < last) { Go(_chapter + 1); SaveQuietly(); }
+                else break;
+            }
+        }
+        else if (_km.Is("PageUp", k))
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (_row == 0 && !_seamless && _chapter > 0)
+                {
+                    // land on the last full page of the previous chapter, aligned like epy
+                    Go(_chapter - 1);
+                    _row = Page * ((_lines.Count - 1) / Page);
+                    SaveQuietly();
+                }
+                else if (_row >= Page) _row -= Page;
+                else { _row = 0; break; }
+            }
+        }
+        else if (_km.Is("NextChapter", k)) TocStep(+count);
+        else if (_km.Is("PrevChapter", k)) TocStep(-count);
+        else if (_km.Is("BeginningOfCh", k))
+        {
+            int n = CurrentToc();
+            var pos = n >= 0 ? TocRow(_book.Toc[n]) : null;
+            _row = pos ?? (ChapterRows(CurrentChapter)?.start ?? 0);
+        }
+        else if (_km.Is("EndOfCh", k))
+        {
+            int n = CurrentToc();
+            var next = n + 1 < _book.Toc.Count ? TocRow(_book.Toc[n + 1]) : null;
+            var chEnd = ChapterRows(CurrentChapter)!.Value.end;
+            if (next is { } nr && nr - TextRows >= (n >= 0 ? TocRow(_book.Toc[n]) ?? 0 : 0)) _row = Math.Max(0, nr - TextRows);
+            else _row = Math.Max(ChapterRows(CurrentChapter)!.Value.start, chEnd - TextRows);
+        }
+        else if (_km.Is("TableOfContents", k)) return ShowToc();
+        else if (_km.Is("Metadata", k)) return _win.Text("Metadata", MetadataText(), ["Metadata"]);
+        else if (_km.Is("Help", k)) return _win.Text("Help", HelpText(), ["Help"]);
+        else if (_km.Is("Enlarge", k))
+        {
+            if (_spread == 1 && _singleWidth + count < Cols - 4) SetWidth(_singleWidth + count);
+        }
+        else if (_km.Is("Shrink", k))
+        {
+            if (_spread == 1 && _singleWidth >= 22) SetWidth(Math.Max(20, _singleWidth - count));
+        }
+        else if (_km.Is("SetWidth", k))
+        {
+            if (_spread != 1) return null;
+            if (!hadCount) SetWidth(_singleWidth != 80 && Cols - 4 >= 80 ? 80 : Cols - 4);
+            else SetWidth(Math.Clamp(count, 20, Cols - 4));
+        }
+        else if (_km.Is("RegexSearch", k)) return StartSearch();
+        else if (k.Name is "n" or "N" && _search != null) return SearchLoop(k.Name == "n");
+        else if (_km.Is("OpenImage", k)) return OpenImage();
+        else if (_km.Is("SwitchColor", k))
+        {
+            if (!hadCount) _theme = (_theme + 1) % 3;
+            else if (countText is "0" or "1" or "2") _theme = int.Parse(countText);
+        }
+        else if (_km.Is("AddBookmark", k)) return AddBookmark();
+        else if (_km.Is("ShowBookmarks", k)) return ShowBookmarks();
+        else if (_km.Is("DefineWord", k)) return DefineWord();
+        else if (_km.Is("MarkPosition", k))
+        {
+            var d = _term.ReadKey();
+            if (d.IsDigit) _marks[d.Name[0]] = State() with { TextWidth = _singleWidth };
+        }
+        else if (_km.Is("JumpToPosition", k))
+        {
+            var d = _term.ReadKey();
+            if (d.IsDigit && _marks.TryGetValue(d.Name[0], out var m))
+                Go(m.Chapter, m.Row, m.TextWidth == _singleWidth ? null : m.RelPctg);
+        }
+        else if (_km.Is("ShowHideProgress", k)) _showProgress = !_showProgress;
+        else if (_km.Is("TTSToggle", k))
+        {
+            _speaker ??= Speaker.Create(_set);
+            if (_speaker == null) return _win.Text("Text to speech", "No TTS engine found.\n\nWindows uses its built-in voices; elsewhere install espeak-ng, mimic or pico2wave.", ["TTSToggle"]);
+            _speaking = true;
+        }
+        else if (_km.Is("DoubleSpreadToggle", k))
+        {
+            if (Cols < MinSpreadCols)
+                return _win.Text("Screen is too small", $"Min: {MinSpreadCols} cols x 12 rows", ["DoubleSpreadToggle"]);
+            var st = State();
+            SetSpread(_spread == 1 ? 2 : 1);
+            Go(st.Chapter, rel: st.RelPctg);
+        }
+        else if (k.Name == "<C-l>") _scr.Invalidate();
+        return null;
+    }
+
+    void SaveQuietly()
+    {
+        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta); }
+        catch (Exception) { }
+    }
+
+    void ScrollDown(int count)
+    {
+        int total = _lines.Count;
+        if (_row + count <= total - TextRows) _row += count;
+        else if (_row >= total - TextRows && !_seamless && _chapter < _docs.Length - 1)
+        {
+            Go(_chapter + 1);
+            SaveQuietly();
+        }
+        else _row = Math.Max(_row, total - TextRows);
+    }
+
+    void ScrollUp(int count)
+    {
+        if (_row >= count) _row -= count;
+        else if (_row == 0 && !_seamless && _chapter > 0)
+        {
+            Go(_chapter - 1, row: -TextRows);
+            SaveQuietly();
+        }
+        else _row = 0;
+    }
+
+    bool SetSpread(int spread)
+    {
+        if (spread == 2)
+        {
+            if (Cols < MinSpreadCols) return false;
+            _spread = 2;
+            _width = (Cols - SpreadLeft - SpreadMiddle - SpreadRight) / 2;
+        }
+        else
+        {
+            _spread = 1;
+            _width = _singleWidth;
+        }
+        _viewWidth = -1;
+        return true;
+    }
+
+    void SetWidth(int width)
+    {
+        var st = State();
+        double rel = _seamless ? (double)_row / Math.Max(1, _lines.Count) : st.RelPctg ?? 0;
+        _singleWidth = width;
+        _width = width;
+        if (_seamless)
+        {
+            BuildView(0, _width);
+            _row = Math.Clamp((int)Math.Round(rel * _lines.Count), 0, Math.Max(0, _lines.Count - 1));
+        }
+        else Go(st.Chapter, rel: rel);
+    }
+
+    void OnResize()
+    {
+        var st = State();
+        _scr.Resize();
+        if (_spread == 2 && !SetSpread(2)) SetSpread(1);
+        if (_spread == 2) { Go(st.Chapter, rel: st.RelPctg); return; }
+        if (Cols <= _singleWidth + 4)
+        {
+            _singleWidth = Math.Max(20, Cols - 4);
+            _width = _singleWidth;
+            Go(st.Chapter, rel: st.RelPctg);
+        }
+    }
+
+    // ----------------------------------------------------------------- toc
+    /// <summary>Row of a TOC entry in the current view, or null when its chapter is not loaded.</summary>
+    int? TocRow(TocEntry e)
+    {
+        var rows = ChapterRows(e.ChapterIndex);
+        if (rows == null) return null;
+        if (e.Section != null && _anchors.TryGetValue((e.ChapterIndex, e.Section), out var r)) return r;
+        return rows.Value.start;
+    }
+
+    /// <summary>Index of the TOC entry we are in (epy's find_current_content_index).</summary>
+    int CurrentToc()
+    {
+        int ch = CurrentChapter, n = -1;
+        for (int i = 0; i < _book.Toc.Count; i++)
+        {
+            var e = _book.Toc[i];
+            if (e.ChapterIndex < ch) n = i;
+            else if (e.ChapterIndex == ch && (TocRow(e) ?? 0) <= _row) n = i;
+        }
+        return n < 0 && _book.Toc.Count > 0 ? 0 : n;
+    }
+
+    void GoToc(TocEntry e)
+    {
+        if (TocRow(e) is { } r) _row = r;
+        else
+        {
+            Go(e.ChapterIndex, section: e.Section);
+            SaveQuietly();
+        }
+    }
+
+    void TocStep(int delta)
+    {
+        var toc = _book.Toc;
+        if (toc.Count == 0)
+        {
+            // no TOC: move by chapters
+            if (!_seamless) { Go(Math.Clamp(_chapter + delta, 0, _docs.Length - 1)); SaveQuietly(); }
+            return;
+        }
+        int n = CurrentToc();
+        if (delta < 0)
+        {
+            // like epy: H goes to the previous entry, or the start of this one when we are past it
+            var cur = TocRow(toc[n]);
+            if (cur is { } cr && cr < _row && delta == -1) { _row = cr; return; }
+        }
+        int target = Math.Clamp(n + delta, 0, toc.Count - 1);
+        if (target != n || delta < 0) GoToc(toc[target]);
+    }
+
+    Key? ShowToc()
+    {
+        var toc = _book.Toc;
+        if (toc.Count == 0)
+            return _win.Text("Table of Contents", "N/A: TableOfContents is unavailable for this book.", ["TableOfContents"]);
+        var r = _win.Choice("Table of Contents", toc.Select(e => e.Label).ToList(), Math.Max(0, CurrentToc()), ["TableOfContents"]);
+        if (r.Key is { } key) return key;
+        if (r.Chosen is { } i) GoToc(toc[i]);
+        return null;
+    }
+
+    // ------------------------------------------------------------- windows
+    string MetadataText()
+    {
+        var sb = new StringBuilder("[File Info]\n");
+        sb.Append("PATH: ").Append(_book.Path).Append('\n');
+        if (File.Exists(_book.Path))
+            sb.Append("SIZE: ").Append(Math.Round(new FileInfo(_book.Path).Length / 1024.0 / 1024.0, 2)).Append(" MB\n");
+        sb.Append(" \n[Book Info]\n");
+        var m = _book.Meta;
+        void Field(string name, string? v)
+        {
+            if (string.IsNullOrWhiteSpace(v)) return;
+            v = System.Net.WebUtility.HtmlDecode(Regex.Replace(v, "<[^>]*>", ""));
+            sb.Append(name).Append(": ").Append(string.Join(' ', v.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))).Append('\n');
+        }
+        Field("Title", m.Title);
+        Field("Creator", m.Creator);
+        Field("Description", m.Description);
+        Field("Publisher", m.Publisher);
+        Field("Date", m.Date);
+        Field("Language", m.Language);
+        Field("Format", m.Format);
+        Field("Identifier", m.Identifier);
+        Field("Source", m.Source);
+        sb.Append(" \n[Reading]\n");
+        sb.Append($"Chapter: {CurrentChapter + 1}/{_docs.Length}\n");
+        sb.Append($"Text width: {_width}\n");
+        if (Progress() is { } p) sb.Append($"Progress: {p * 100:0.0}%\n");
+        return sb.ToString();
+    }
+
+    string HelpText()
+    {
+        var sb = new StringBuilder("Key Bindings:\n");
+        int dig = _km.UserKeys.Max(u => TextWidth.Of(u.Keys)) + 2;
+        foreach (var (action, keys) in _km.UserKeys)
+            sb.Append(TextWidth.PadLeft(keys, dig)).Append("  ").Append(Regex.Replace(action, "(?<!^)([A-Z])", " $1")).Append('\n');
+        sb.Append("\nAlso: arrows, PgUp/PgDn, Space, Home/End, Tab (contents), Enter (follow), Esc / Ctrl-C (back to the library).");
+        sb.Append("\nn / N repeat the last search; a count before c picks a colour theme (0c 1c 2c); before = sets the width (60=).");
+        sb.Append("\nm + digit marks the position, ` + digit jumps back to it.");
+        return sb.ToString();
+    }
+
+    Key? AddBookmark()
+    {
+        var name = Prompt.Read(_term, _scr, " Add bookmark:", () => Render(flush: false), prefixStyle: new Style(Attr: Attr.Reverse), textStyle: Style.Default);
+        if (string.IsNullOrEmpty(name)) return null;
+        if (!_lib.AddBookmark(_key, name, State()))
+            return _win.Text("Error: Add Bookmarks", $"Bookmark with name '{name}' already exists.", ["ShowBookmarks"]);
+        _status = $" Bookmark added: {name} ";
+        return null;
+    }
+
+    Key? ShowBookmarks()
+    {
+        int idx = 0;
+        while (true)
+        {
+            var marks = _lib.Bookmarks(_key);
+            if (marks.Count == 0)
+                return _win.Text("Bookmarks", "N/A: Bookmarks are not found in this book.", ["ShowBookmarks"]);
+            var r = _win.Choice("Bookmarks", marks.Select(m => m.Name).ToList(), idx, ["ShowBookmarks"], allowDelete: true);
+            if (r.Delete is { } del)
+            {
+                _lib.DeleteBookmark(_key, marks[del].Name);
+                idx = Math.Max(0, del - 1);
+                continue;
+            }
+            if (r.Key is { } key) return key;
+            if (r.Chosen is { } i)
+            {
+                var b = marks[i].State;
+                Go(b.Chapter, b.Row, b.TextWidth == _singleWidth ? null : b.RelPctg);
+                SaveQuietly();
+            }
+            return null;
+        }
+    }
+
+    Key? DefineWord()
+    {
+        var client = External.DictionaryClient(_set);
+        if (client == null)
+            return _win.Text("Dictionary", "No dictionary program found (sdcv, dict or wkdict), or set DictionaryClient in the config.", ["DefineWord"]);
+        var word = Prompt.Read(_term, _scr, " Define:", () => Render(flush: false), prefixStyle: new Style(Attr: Attr.Reverse), textStyle: Style.Default);
+        if (string.IsNullOrWhiteSpace(word)) return null;
+        _win.Busy("Loading...");
+        var (ok, text) = External.Define(client, word.Trim());
+        return _win.Text(ok ? "Definition: " + word.ToUpperInvariant() : "Error: " + client, text, ["DefineWord"]);
+    }
+
+    Key? OpenImage()
+    {
+        var viewer = External.ImageViewer(_set);
+        if (viewer == null) return null;
+        var rows = new List<int>();
+        for (int r = _row; r < Math.Min(_lines.Count, _row + Page + 1); r++)
+            if (_lines[r].Kind == LineKind.Image) rows.Add(r);
+        if (rows.Count == 0) return null;
+
+        int pick = 0;
+        if (rows.Count > 1)
+        {
+            // choose with j/k, open with Enter / f
+            while (true)
+            {
+                Render(flush: false);
+                int rel = rows[pick] - _row;
+                int y = rel % TextRows;
+                int x = (rel / TextRows == 0 ? TextX() : TextXAlt()) + _width / 2;
+                _scr.Cursor = (y, x);
+                _scr.Flush();
+                _scr.Cursor = null;
+                var k = _term.ReadKey();
+                if (_km.Is("Quit", k)) return null;
+                if (_km.Is("Follow", k)) break;
+                if (_km.Is("ScrollDown", k)) pick = (pick + 1) % rows.Count;
+                else if (_km.Is("ScrollUp", k)) pick = (pick + rows.Count - 1) % rows.Count;
+            }
+        }
+
+        var line = _lines[rows[pick]];
+        try
+        {
+            var img = _book.GetImage(line.Chapter, line.ImageSrc ?? "");
+            if (img == null) return _win.Text("Error Opening Image", $"Image not found: {line.ImageSrc}", []);
+            var file = Path.Combine(Path.GetTempPath(), $"folio-{Guid.NewGuid():N}-{Path.GetFileName(img.Value.Name)}");
+            File.WriteAllBytes(file, img.Value.Data);
+            _tempFiles.Add(file);
+            External.OpenImage(viewer, file);
+            _status = " Opened " + img.Value.Name + " ";
+        }
+        catch (Exception e)
+        {
+            return _win.Text("Error Opening Image", e.Message, []);
+        }
+        return null;
+    }
+
+    // -------------------------------------------------------------- search
+    Key? StartSearch()
+    {
+        var text = Prompt.Read(_term, _scr, " Regex:", () => Render(flush: false), prefixStyle: new Style(Attr: Attr.Reverse), textStyle: Style.Default);
+        if (string.IsNullOrEmpty(text)) return null;
+        try
+        {
+            _search = new Regex(text, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+            _searchText = text;
+        }
+        catch (ArgumentException e)
+        {
+            _search = null;
+            return _win.Text("!Regex Error", e.Message, []);
+        }
+        return SearchLoop(forward: true, fresh: true);
+    }
+
+    List<(int row, int col, int len)> FindAll()
+    {
+        var found = new List<(int, int, int)>();
+        if (_search == null) return found;
+        for (int r = 0; r < _lines.Count; r++)
+        {
+            try
+            {
+                foreach (Match m in _search.Matches(_lines[r].Text))
+                    if (m.Length > 0) found.Add((r, m.Index, m.Length));
+            }
+            catch (RegexMatchTimeoutException) { break; }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Search mode (like epy): n / N step through results and on into other
+    /// chapters, q / Esc leaves it; any other key leaves it and is handled normally.
+    /// </summary>
+    Key? SearchLoop(bool forward, bool fresh = false)
+    {
+        _searchForward = forward;
+        int chaptersTried = 0;
+        int originChapter = _chapter, originRow = _row;
+        bool shownAny = false;
+        var found = FindAll();
+        int idx;
+        if (fresh || _found == null || _foundIndex < 0)
+            idx = forward ? found.FindIndex(f => f.row >= _row) : found.FindLastIndex(f => f.row < _row + Page);
+        else
+            idx = _foundIndex + (forward ? 1 : -1);
+
+        while (true)
+        {
+            if (idx < 0 || idx >= found.Count)
+            {
+                // nothing more here: next / previous chapter
+                bool more = !_seamless && (forward ? _chapter < _docs.Length - 1 : _chapter > 0) && chaptersTried < _docs.Length;
+                if (!more)
+                {
+                    // nothing found on the way: back to where the search started
+                    if (!shownAny && !_seamless && _chapter != originChapter) Go(originChapter);
+                    if (!shownAny) _row = originRow;
+                    _found = null;
+                    _status = (shownAny ? " Finished searching: " : " Pattern not found: ") + _searchText + " ";
+                    return null;
+                }
+                chaptersTried++;
+                Go(_chapter + (forward ? 1 : -1));
+                found = FindAll();
+                idx = forward ? (found.Count > 0 ? 0 : -1) : found.Count - 1;
+                continue;
+            }
+
+            _found = found;
+            _foundIndex = idx;
+            shownAny = true;
+            int target = found[idx].row;
+            while (target >= _row + Page) _row += Page;
+            while (target < _row) _row = Math.Max(0, _row - Page);
+            _status = $" Searching: {_searchText} --- Res {idx + 1}/{found.Count} Ch {CurrentChapter + 1}/{_docs.Length} ";
+            Render();
+            var k = _term.ReadKey();
+            Tick();
+            if (k.Name == "n") { _searchForward = true; forward = true; idx++; continue; }
+            if (k.Name == "N") { _searchForward = false; forward = false; idx--; continue; }
+            if (k == Key.Resize)
+            {
+                OnResize();
+                found = FindAll();
+                idx = Math.Clamp(idx, 0, Math.Max(0, found.Count - 1));
+                continue;
+            }
+            _found = null;
+            _status = null;
+            if (_km.Is("Quit", k))
+            {
+                _search = null;
+                return null;
+            }
+            SaveQuietly();
+            return k;
+        }
+    }
+
+    // ----------------------------------------------------------------- tts
+    Key Speak()
+    {
+        var sb = new StringBuilder();
+        for (int r = _row; r < Math.Min(_lines.Count, _row + Page); r++)
+        {
+            var l = _lines[r];
+            if (l.Kind is LineKind.Image or LineKind.Decoration) continue;
+            if (string.IsNullOrWhiteSpace(l.Text)) sb.Append("\n. \n");
+            else sb.Append(l.Text.Trim()).Append(' ');
+        }
+        _scr.Put(Rows - 1, 0, " Speaking! ", new Style(Attr: Attr.Reverse));
+        _scr.Flush();
+        try
+        {
+            _speaker!.Speak(sb.ToString());
+            while (true)
+            {
+                var k = _term.ReadKey(timeoutMs: 200);
+                if (k == Key.None)
+                {
+                    if (!_speaker.IsDone) continue;
+                    // page done: turn it and keep going, stop at the end of the book
+                    bool atEnd = _lines.Count - _row <= Page && (_seamless || _chapter == _docs.Length - 1);
+                    if (atEnd) _speaking = false;
+                    else Handle(new Key(_km.First("PageDown")), 1, false, "");
+                    return Key.None;
+                }
+                if (_km.Is("Quit", k) || _km.Is("TTSToggle", k))
+                {
+                    _speaker.Stop();
+                    _speaking = false;
+                    return Key.None;
+                }
+                if (_km.Is("PageUp", k) || _km.Is("PageDown", k) || _km.Is("ScrollUp", k) || _km.Is("ScrollDown", k) || k == Key.Resize)
+                {
+                    _speaker.Stop();
+                    return k;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            _speaking = false;
+            _status = " TTS error: " + e.Message + " ";
+            return Key.None;
+        }
+        finally
+        {
+            _speaker?.Cleanup();
+        }
+    }
+
+    // -------------------------------------------------------------- render
+    int TextX() => _spread == 1 ? Math.Max(0, (Cols - _width) / 2) : SpreadLeft;
+    int TextXAlt() => SpreadLeft + _width + SpreadMiddle;
+
+    Style ThemeStyle() => _theme switch
+    {
+        1 => new Style(_set.DarkColorFG, _set.DarkColorBG),
+        2 => new Style(_set.LightColorFG, _set.LightColorBG),
+        _ => new Style(_set.DefaultColorFG, _set.DefaultColorBG),
+    };
+
+    void Loader(string sub)
+    {
+        _scr.Base = ThemeStyle();
+        _scr.Clear();
+        int mid = (Rows - 1) / 2;
+        _scr.Put(mid, 0, TextWidth.Center("⌛", Cols));
+        _scr.Put(mid + 1, 0, TextWidth.Center(sub, Cols));
+        _scr.Flush();
+    }
+
+    public void Render(bool flush = true)
+    {
+        if (_scr.Resize()) { }
+        _scr.Base = ThemeStyle();
+        _scr.Clear();
+        if (Cols < 22 || Rows < 4)
+        {
+            _scr.Put(0, 0, "Screen too small");
+            if (flush) _scr.Flush();
+            return;
+        }
+        int x = TextX();
+        for (int i = 0; i < TextRows; i++)
+        {
+            DrawLine(i, x, _row + i);
+            if (_spread == 2) DrawLine(i, TextXAlt(), _row + TextRows + i);
+        }
+
+        if (_count.Length > 0) _scr.Put(0, 0, _count);
+        _progress = Progress() ?? _progress;
+        if (_showProgress && _progress is { } p && (Cols - _width - 2) / 2 > 3)
+        {
+            var s = $"{(int)(p * 100)}%";
+            _scr.Put(0, Cols - s.Length, s);
+        }
+        if (_status != null) _scr.Put(Rows - 1, 0, TextWidth.Fit(_status, Cols - 1, pad: false), new Style(Attr: Attr.Reverse));
+        if (flush) _scr.Flush();
+    }
+
+    void DrawLine(int y, int x, int idx)
+    {
+        if (idx < 0 || idx >= _lines.Count) return;
+        var line = _lines[idx];
+        string text = line.Text;
+        if (text.Length == 0) return;
+
+        // search hits on this line: (start, end, current)
+        List<(int s, int e, bool cur)>? hits = null;
+        if (_found != null)
+        {
+            for (int i = 0; i < _found.Count; i++)
+            {
+                var f = _found[i];
+                if (f.row != idx) continue;
+                (hits ??= new()).Add((f.col, f.col + f.len, i == _foundIndex));
+            }
+        }
+        bool underlineRow = _checkpoint == idx;
+
+        int col = x;
+        int runStart = 0;
+        Style runStyle = StyleAt(line, 0, hits, underlineRow);
+        for (int i = 1; i <= text.Length; i++)
+        {
+            if (i < text.Length && char.IsLowSurrogate(text[i])) continue;
+            Style st = i < text.Length ? StyleAt(line, i, hits, underlineRow) : default;
+            if (i == text.Length || st != runStyle)
+            {
+                col = _scr.Put(y, col, text[runStart..i], runStyle);
+                runStart = i;
+                runStyle = st;
+            }
+        }
+        if (underlineRow && col < x + _width)
+            _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
+    }
+
+    static Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
+    {
+        var ts = line.StyleAt(i);
+        var a = Attr.None;
+        if ((ts & TextStyle.Bold) != 0) a |= Attr.Bold;
+        if ((ts & TextStyle.Italic) != 0) a |= Attr.Italic;
+        if ((ts & TextStyle.Underline) != 0 || underline) a |= Attr.Underline;
+        if (hits != null)
+            foreach (var (s, e, cur) in hits)
+                if (i >= s && i < e) a |= cur ? Attr.Reverse : Attr.Underline;
+        return new Style(Attr: a);
+    }
+}

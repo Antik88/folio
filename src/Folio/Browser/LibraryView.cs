@@ -1,0 +1,851 @@
+using System.Globalization;
+using Folio.Data;
+using Folio.Formats;
+using Folio.Text;
+using Folio.Tui;
+using Lib = Folio.Data.Library;
+
+namespace Folio.Browser;
+
+public static class Fmt
+{
+    static readonly CultureInfo En = CultureInfo.InvariantCulture;
+
+    public static string Dur(double? seconds)
+    {
+        if (seconds is null or 0) return "—";
+        if (seconds < 60) return "<1m";
+        int mins = (int)(seconds.Value / 60);
+        int h = mins / 60, m = mins % 60;
+        return h > 0 ? $"{h}h {m:00}m" : $"{m}m";
+    }
+
+    public static string When(DateTime? dt)
+    {
+        if (dt is not { } d) return "never";
+        var now = DateTime.Now;
+        int days = (now.Date - d.Date).Days;
+        if (days == 0) return d.ToString("HH:mm", En);
+        if (days == 1) return "yesterday";
+        if (days < 7) return $"{days}d ago";
+        if (d.Year == now.Year) return d.ToString("MMM dd", En);
+        return d.ToString("MMM yyyy", En);
+    }
+
+    public static string Pct(double? p) => p is { } v ? $"{(int)(v * 100),3}%" : "  — ";
+
+    public static string Bar(double? p, int width)
+    {
+        int filled = Math.Clamp((int)Math.Round((p ?? 0) * width), 0, width);
+        return new string('█', filled) + new string('░', width - filled);
+    }
+
+    public static string Size(long n)
+    {
+        double size = n;
+        foreach (var unit in new[] { "B", "KB", "MB", "GB" })
+        {
+            if (size < 1024 || unit == "GB")
+                return unit == "B" ? $"{size:0} {unit}" : string.Format(En, "{0:0.0} {1}", size, unit);
+            size /= 1024;
+        }
+        return $"{n} B";
+    }
+}
+
+/// <summary>The library browser (a port of epyl's curses UI), vim-style keys.</summary>
+public sealed class LibraryView
+{
+    static readonly string[] Filters = ["all", Status.Reading, Status.Unread, Status.Finished];
+    static readonly string[] Sorts = ["recent", "title", "author", "progress", "added"];
+    static readonly Dictionary<string, string> Glyph = new()
+    {
+        [Status.Reading] = "●", [Status.Unread] = "○", [Status.Finished] = "✓",
+    };
+
+    const string HelpText = """
+         Movement
+           j / k  ↓ / ↑      down / up  (takes a count: 5j)
+           gg / G            first / last book  (12G goes to book 12)
+           Ctrl-d / Ctrl-u   half page down / up
+           Ctrl-f / Ctrl-b   page down / up
+           H / M / L         top / middle / bottom of the screen
+
+         Opening
+           l  o  Enter  →    read the book (q in the reader returns here)
+
+         Search & view
+           /                 search (title, author, file name), live as you type
+           n / N             next / previous match
+           Esc               clear search and count
+           f  Tab            filter: all → reading → unread → finished
+           s / S             cycle sort / reverse sort order
+           i                 toggle the details panel
+           c                 toggle book covers in the details panel
+           t                 reading stats (last 14 days)
+
+         Tracking
+           m                 toggle finished
+           U                 mark unread
+           R                 reset progress (asks first)
+           dd                remove from list (progress kept), u to undo
+
+         Library
+           a                 add a folder to watch (scanned recursively)
+           r                 rescan watched folders
+           ?                 this help
+           :                 commands: :q  :add DIR  :rmdir DIR  :folders
+                             :rescan  :sort NAME  :filter NAME  :N (go to book N)
+                             :import (bring over epy's progress again)
+           q  ZZ             quit
+
+         Keys follow the physical keyboard, so they work with a Russian layout too.
+        """;
+
+    readonly Terminal _term;
+    readonly Screen _scr;
+    readonly Lib _lib;
+    readonly Settings _set;
+    List<Book> _books = new();
+    List<Book> _view = new();
+    string _filter = "all", _sort = "recent";
+    bool _reverse;
+    int _cursor, _top;
+    string? _query;
+    bool _queryBackward;
+    bool _showInfo = true, _infoFull;
+    string _count = "", _pending = "";
+    readonly Stack<string> _undo = new();
+    public string Message = "";
+
+    readonly CoverStore? _store;
+    readonly string _coversWhy = "";
+    bool _showCovers;
+
+    Style Accent => new(6);
+    Style Done => new(2);
+    Style ReadingC => new(3);
+    Style Missing => new(1);
+    Style Muted => new(8);
+    Style Header => new(0, 6, Attr.Bold);
+
+    public LibraryView(Terminal term, Screen scr, Lib lib, Settings set, string? selectKey = null)
+    {
+        _term = term;
+        _scr = scr;
+        _lib = lib;
+        _set = set;
+        var env = Environment.GetEnvironmentVariable("FOLIO_COVERS");
+        bool coversOff = !set.Covers || env is "0" or "off" or "no" or "false";
+        if (coversOff) _coversWhy = "Covers are off (Covers in config.json, or FOLIO_COVERS=0)";
+        else
+        {
+            try { _store = new CoverStore(AppPaths.Covers); }
+            catch (IOException e) { _coversWhy = "Cover cache unavailable: " + e.Message; }
+        }
+        _showCovers = _store != null;
+        Reload(selectKey);
+    }
+
+    Book? Current => _cursor >= 0 && _cursor < _view.Count ? _view[_cursor] : null;
+
+    // ------------------------------------------------------------------ data
+    public void Reload(string? selectKey = null)
+    {
+        var keep = selectKey ?? Current?.Key;
+        _books = _lib.Books();
+        RebuildView(keep);
+    }
+
+    void RebuildView(string? keep = null)
+    {
+        keep ??= Current?.Key;
+        IEnumerable<Book> items = _books.Where(b => _filter == "all" || b.Status == _filter);
+        var min = DateTime.MinValue;
+        items = _sort switch
+        {
+            "title" => items.OrderBy(b => b.DisplayTitle, StringComparer.CurrentCultureIgnoreCase),
+            "author" => items.OrderBy(b => b.Author ?? "\uffff", StringComparer.CurrentCultureIgnoreCase).ThenBy(b => b.DisplayTitle, StringComparer.CurrentCultureIgnoreCase),
+            "progress" => items.OrderByDescending(b => b.Progress ?? 0),
+            "added" => items.OrderByDescending(b => b.Added ?? min),
+            _ => items.OrderByDescending(b => b.LastRead ?? min).ThenByDescending(b => b.Added ?? min),
+        };
+        _view = items.ToList();
+        if (_reverse) _view.Reverse();
+        _cursor = 0;
+        if (keep != null)
+        {
+            int i = _view.FindIndex(b => b.Key == keep);
+            if (i >= 0) _cursor = i;
+        }
+        Clamp();
+    }
+
+    public void Rescan()
+    {
+        if (_lib.Folders().Count == 0)
+        {
+            Message = "No watched folders yet: press a to add one";
+            return;
+        }
+        var targets = _lib.ScanTargets();
+        var todo = targets.Where(_lib.NeedsMetadata).ToList();
+        for (int i = 0; i < todo.Count; i++)
+        {
+            Flash($"Scanning {i + 1}/{todo.Count}: {Path.GetFileName(todo[i])}");
+            var (title, author) = Ebooks.ReadMetadata(todo[i]);
+            _lib.UpsertBook(todo[i], title, author);
+        }
+        Reload();
+        Message = $"Scanned {targets.Count} file(s), {todo.Count} new or changed";
+    }
+
+    // -------------------------------------------------------------- geometry
+    int ListRows => Math.Max(1, _scr.Rows - 3);
+    int InfoWidth => _showInfo && _scr.Cols >= 90 ? 42 : 0;
+
+    void Clamp()
+    {
+        int n = _view.Count;
+        _cursor = n > 0 ? Math.Clamp(_cursor, 0, n - 1) : 0;
+        int rows = ListRows;
+        if (_cursor < _top) _top = _cursor;
+        else if (_cursor >= _top + rows) _top = _cursor - rows + 1;
+        _top = Math.Clamp(_top, 0, Math.Max(0, n - rows));
+    }
+
+    // --------------------------------------------------------------- drawing
+    void Put(int y, int x, string s, Style st = default)
+    {
+        if (y < 0 || y >= _scr.Rows || x >= _scr.Cols) return;
+        _scr.Put(y, x, TextWidth.Fit(s, _scr.Cols - x, pad: false), st);
+    }
+
+    void Flash(string text)
+    {
+        Put(_scr.Rows - 1, 0, TextWidth.Fit(text, _scr.Cols - 1), Accent);
+        _scr.Flush();
+    }
+
+    public void Draw(bool flush = true)
+    {
+        _scr.Resize();
+        _scr.Base = Style.Default;
+        _scr.Clear();
+        int rows = _scr.Rows, cols = _scr.Cols;
+        if (rows < 6 || cols < 40)
+        {
+            Put(0, 0, "Terminal too small");
+            if (flush) _scr.Flush();
+            return;
+        }
+
+        int reading = _books.Count(b => b.Status == Status.Reading);
+        int done = _books.Count(b => b.Status == Status.Finished);
+        double total = _books.Sum(b => b.TimeSpent);
+        string left = $" folio  {_books.Count} books · {reading} reading · {done} finished · {Fmt.Dur(total)} read";
+        string right = $"{_filter} · {_sort}{(_reverse ? " ↑" : "")} ";
+        Put(0, 0, TextWidth.Fit(left, cols - TextWidth.Of(right)) + right, Header);
+
+        int iw = InfoWidth;
+        if (_infoFull && cols < 90) DrawInfo(1, 0, cols);
+        else
+        {
+            int lw = cols - iw - (iw > 0 ? 1 : 0);
+            DrawList(1, lw);
+            if (iw > 0)
+            {
+                for (int y = 1; y < rows - 1; y++) Put(y, lw, "│", Muted);
+                DrawInfo(1, lw + 2, iw - 1);
+            }
+        }
+        DrawFooter();
+        if (flush) _scr.Flush();
+
+        // warm up the neighbours so j/k feels instant
+        if (_store != null && _showCovers)
+            foreach (int i in new[] { _cursor + 1, _cursor - 1, _cursor + 2 })
+                if (i >= 0 && i < _view.Count && _view[i].Exists && !Ebooks.IsUrl(_view[i].Path))
+                    _store.Prefetch(_view[i].Key, _view[i].Path);
+    }
+
+    void DrawList(int y0, int width)
+    {
+        bool wide = width >= 72;
+        int rightW = (wide ? 13 : 0) + 4 + 2 + 9;
+        Put(y0, 0, TextWidth.Fit($"   {_view.Count} shown", width - rightW) + TextWidth.Fit(wide ? "PROGRESS" : "", wide ? 13 : 0) + "   %  LAST READ", Muted);
+        if (_view.Count == 0)
+        {
+            var hint = _books.Count > 0 ? "No books match this filter." : "Library is empty: press a to add a folder, or open a book with folio PATH.";
+            Put(y0 + 2, 3, hint, Muted);
+            return;
+        }
+        var q = _query?.ToLowerInvariant() ?? "";
+        for (int row = 0; row < ListRows; row++)
+        {
+            int i = _top + row;
+            if (i >= _view.Count) break;
+            var b = _view[i];
+            int y = y0 + 1 + row;
+            bool sel = i == _cursor;
+            var baseAttr = sel ? Attr.Reverse : Attr.None;
+            Style S(Style s) => s with { Attr = s.Attr | baseAttr };
+
+            string status = b.Status;
+            string glyph;
+            Style gst;
+            if (!b.Exists) { glyph = "✗"; gst = Missing; }
+            else
+            {
+                glyph = Glyph[status];
+                gst = status == Status.Finished ? Done : status == Status.Reading ? ReadingC : Muted;
+            }
+
+            string title = b.DisplayTitle;
+            string author = b.Author != null ? $" — {b.Author}" : "";
+            int midW = width - 3 - rightW - 1;
+            string t = TextWidth.Fit(title, midW, pad: false);
+            string a = TextWidth.Fit(author, midW - TextWidth.Of(t), pad: false);
+            string filler = new(' ', Math.Max(0, midW - TextWidth.Of(t) - TextWidth.Of(a)));
+            bool matched = q.Length > 0 && Matches(b, q);
+            Style tst = new Style(Attr: Attr.Bold);
+            if (matched && !sel) tst = ReadingC.With(Attr.Bold);
+            if (!b.Exists) tst = Missing;
+
+            Put(y, 0, new string(' ', width), S(default));
+            Put(y, 1, glyph, S(gst));
+            Put(y, 3, t, S(tst));
+            Put(y, 3 + TextWidth.Of(t), a + filler, S(sel ? default : Muted));
+            int x = 3 + midW + 1;
+            if (wide)
+            {
+                Put(y, x, Fmt.Bar(b.Progress, 12), S(status == Status.Finished ? Done : Accent));
+                x += 13;
+            }
+            Put(y, x, Fmt.Pct(b.Progress), S(default));
+            Put(y, x + 6, TextWidth.Fit(Fmt.When(b.LastRead), 9), S(sel ? default : Muted));
+        }
+    }
+
+    List<(string text, Style st)> InfoLines(int width)
+    {
+        var b = Current;
+        var outl = new List<(string, Style)>();
+        if (b == null) return [("Nothing selected", Muted)];
+        foreach (var l in TextWidth.Wrap(b.DisplayTitle, width).DefaultIfEmpty("")) outl.Add((l, new Style(Attr: Attr.Bold)));
+        if (b.Author != null) foreach (var l in TextWidth.Wrap(b.Author, width)) outl.Add((l, Accent));
+        outl.Add(("", default));
+
+        string status = b.Exists ? b.Status : "file missing";
+        var sst = status == Status.Finished ? Done : status == Status.Reading ? ReadingC : b.Exists ? Muted : Missing;
+        outl.Add(($"{Glyph.GetValueOrDefault(status, "✗")} {status}", sst.With(Attr.Bold)));
+        int bw = Math.Max(10, width - 6);
+        outl.Add(($"{Fmt.Bar(b.Progress, bw)} {Fmt.Pct(b.Progress).Trim()}", status == Status.Finished ? Done : Accent));
+        outl.Add(("", default));
+
+        void Kv(string k, string v) => outl.Add(($"{k,-13}{v}", default));
+        Kv("Last read", b.LastRead != null ? Fmt.When(b.LastRead) : "never");
+        Kv("Added", b.Added?.ToString("yyyy-MM-dd") ?? "—");
+        if (b.FinishedAt != null) Kv("Finished", b.FinishedAt.Value.ToString("yyyy-MM-dd"));
+        Kv("Time read", Fmt.Dur(b.TimeSpent));
+        Kv("Sessions", b.Sessions > 0 ? b.Sessions.ToString() : "—");
+        if (b.Sessions > 0) Kv("Avg session", Fmt.Dur(b.TimeSpent / b.Sessions));
+        if (b.EtaSeconds is { } eta) Kv("Time left", "~" + Fmt.Dur(eta));
+        Kv("Format", b.Size > 0 ? $"{b.Format}  {Fmt.Size(b.Size)}" : b.Format);
+        outl.Add(("", default));
+        foreach (var l in TextWidth.Wrap(AppPaths.ShortPath(b.Path).Replace(' ', '\u00A0'), width)) outl.Add((l.Replace('\u00A0', ' '), Muted));
+
+        var sessions = _lib.SessionsFor(b.Key, 6);
+        if (sessions.Count > 0)
+        {
+            outl.Add(("", default));
+            outl.Add(("Recent sessions", new Style(Attr: Attr.Bold)));
+            foreach (var s in sessions)
+            {
+                string when = s.Started.ToString("MMM dd HH:mm", CultureInfo.InvariantCulture);
+                string delta = "";
+                if (s.ProgressStart != null && s.ProgressEnd != null) delta = $"{(s.ProgressEnd - s.ProgressStart) * 100:+0;-0;+0}%";
+                else if (s.ProgressEnd != null) delta = $"→{s.ProgressEnd * 100:0}%";
+                outl.Add(($"{when}  {Fmt.Dur(s.Seconds),7}  {delta,5}", Muted));
+            }
+        }
+        return outl;
+    }
+
+    (int w, int h)? CoverSize(int availRows, int width)
+    {
+        if (!_showCovers || _store == null) return null;
+        int h = Math.Min(16, availRows - 14);
+        if (h < 6) return null;
+        int w = Math.Min(width - 1, (int)Math.Round(h * 4 / 3.0));
+        return w >= 6 ? (w, h) : null;
+    }
+
+    void DrawInfo(int y0, int x0, int width)
+    {
+        int rows = _scr.Rows;
+        var b = Current;
+        if (b != null && CoverSize(rows - 1 - y0, width) is var (w, h))
+        {
+            int cx = x0 + (width - w) / 2;
+            object state = b.Exists && !Ebooks.IsUrl(b.Path) ? _store!.Get(b.Key, b.Path) : CoverStore.None;
+            if (state is RgbImage img) CoverArt.DrawImage(_scr, y0, cx, w, h, img, b.Key);
+            else CoverArt.DrawPlaceholder(_scr, y0, cx, w, h, b.DisplayTitle, b.Author);
+            y0 += h + 1;
+        }
+        var lines = InfoLines(width);
+        for (int i = 0; i < lines.Count && y0 + i < rows - 1; i++)
+            Put(y0 + i, x0, TextWidth.Fit(lines[i].text, width, pad: false), lines[i].st);
+    }
+
+    void DrawFooter()
+    {
+        int rows = _scr.Rows, cols = _scr.Cols;
+        string text;
+        Style st;
+        if (Message.Length > 0) { text = Message; st = Accent; }
+        else
+        {
+            string pend = _count + _pending;
+            text = "j/k move · l open · / search · f filter · s sort · m finished · i info · ? help · q quit";
+            if (pend.Length > 0) text = TextWidth.Fit(text, cols - pend.Length - 2) + "  " + pend;
+            st = Muted;
+        }
+        Put(rows - 1, 0, TextWidth.Fit(text, cols - 1), st);
+    }
+
+    /// <summary>Full-screen scrollable text; j/k/gg/G/Ctrl-d/Ctrl-u, q/Esc closes.</summary>
+    void Popup(string title, IReadOnlyList<string> lines)
+    {
+        int top = 0;
+        while (true)
+        {
+            _scr.Resize();
+            _scr.Clear();
+            int rows = _scr.Rows, cols = _scr.Cols;
+            Put(0, 0, TextWidth.Fit($" {title}", cols), Header);
+            int body = rows - 2;
+            for (int i = 0; i < body && top + i < lines.Count; i++) Put(1 + i, 1, TextWidth.Fit(lines[top + i], cols - 2, pad: false));
+            Put(rows - 1, 0, TextWidth.Fit(" j/k scroll · q close", cols - 1), Muted);
+            _scr.Flush();
+            var k = _term.ReadKey();
+            int maxTop = Math.Max(0, lines.Count - body);
+            switch (k.Name)
+            {
+                case "j" or "<Down>": top = Math.Min(maxTop, top + 1); break;
+                case "k" or "<Up>": top = Math.Max(0, top - 1); break;
+                case "<C-d>" or "<C-f>" or "<PgDn>" or " ": top = Math.Min(maxTop, top + body / 2); break;
+                case "<C-u>" or "<C-b>" or "<PgUp>": top = Math.Max(0, top - body / 2); break;
+                case "G": top = maxTop; break;
+                case "g": top = 0; break;
+                case "<Resize>": break;
+                default: return;
+            }
+        }
+    }
+
+    List<string> StatsLines()
+    {
+        const int days = 14;
+        var data = _lib.DailySeconds(days);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var series = Enumerable.Range(0, days).Select(i => today.AddDays(i - days + 1)).Select(d => (d, s: data.GetValueOrDefault(d))).ToList();
+        double peak = Math.Max(1, series.Max(x => x.s));
+        var lines = new List<string> { "Reading time, last 14 days", "" };
+        foreach (var (d, s) in series)
+        {
+            var label = d.ToString("ddd MMM dd", CultureInfo.InvariantCulture);
+            lines.Add($"{label}  {new string('█', (int)Math.Round(s / peak * 30)),-30}  {(s > 0 ? Fmt.Dur(s) : "")}");
+        }
+        double total = series.Sum(x => x.s);
+        int active = series.Count(x => x.s > 0);
+        lines.Add("");
+        lines.Add($"Total {Fmt.Dur(total)} over {active} day(s)" + (active > 0 ? $", {Fmt.Dur(total / active)} per reading day" : ""));
+        lines.Add("");
+        lines.Add("Library");
+        lines.Add($"  {_books.Count} books");
+        lines.Add($"  {_books.Count(b => b.Status == Status.Reading)} reading, {_books.Count(b => b.Status == Status.Unread)} unread, {_books.Count(b => b.Status == Status.Finished)} finished");
+        lines.Add($"  {Fmt.Dur(_books.Sum(b => b.TimeSpent))} read in total");
+        var current = _books.Where(b => b.Status == Status.Reading).OrderByDescending(b => b.LastRead ?? DateTime.MinValue).Take(10).ToList();
+        if (current.Count > 0)
+        {
+            lines.Add("");
+            lines.Add("In progress");
+            foreach (var b in current)
+            {
+                var eta = b.EtaSeconds is { } e ? $"  ~{Fmt.Dur(e)} left" : "";
+                lines.Add($"  {Fmt.Bar(b.Progress, 12)} {Fmt.Pct(b.Progress)}  {TextWidth.Fit(b.DisplayTitle, 40, pad: false)}{eta}");
+            }
+        }
+        return lines;
+    }
+
+    // ----------------------------------------------------------------- input
+    Key GetKey(bool wake = false)
+    {
+        if (!wake || _store == null) return _term.ReadKey();
+        return _term.ReadKey(wake: () => _store.Poll());
+    }
+
+    string? Ask(string prefix, string initial = "", Action<string>? onChange = null, bool backspaceCancels = true) =>
+        Prompt.Read(_term, _scr, prefix, () => Draw(flush: false), initial, onChange, backspaceCancels: backspaceCancels);
+
+    bool Confirm(string question)
+    {
+        Draw(flush: false);
+        Put(_scr.Rows - 1, 0, TextWidth.Fit(question + " [y/N] ", _scr.Cols - 1), ReadingC.With(Attr.Bold));
+        _scr.Flush();
+        return GetKey().Name is "y" or "Y";
+    }
+
+    // ----------------------------------------------------------------- search
+    static bool Matches(Book b, string q) =>
+        $"{b.DisplayTitle}\n{b.Author}\n{b.FileName}".Contains(q, StringComparison.OrdinalIgnoreCase);
+
+    bool Search(bool forward, int? start = null, bool skipCurrent = true)
+    {
+        if (string.IsNullOrEmpty(_query) || _view.Count == 0) return false;
+        int n = _view.Count, origin = start ?? _cursor, step = forward ? 1 : -1, first = skipCurrent ? step : 0;
+        for (int off = 0; off < n; off++)
+        {
+            int i = (((origin + first + step * off) % n) + n) % n;
+            if (!Matches(_view[i], _query)) continue;
+            bool wrapped = (forward && i < origin) || (!forward && i > origin);
+            _cursor = i;
+            Clamp();
+            Message = wrapped ? (forward ? "search hit BOTTOM, continuing at TOP" : "search hit TOP, continuing at BOTTOM") : "";
+            return true;
+        }
+        Message = $"Pattern not found: {_query}";
+        return false;
+    }
+
+    void StartSearch(bool backward)
+    {
+        int origin = _cursor;
+        var old = _query;
+        void Live(string text)
+        {
+            _query = text.Length > 0 ? text : null;
+            _cursor = origin;
+            if (text.Length > 0)
+            {
+                Search(!backward, origin, skipCurrent: false);
+                Message = "";
+            }
+            Clamp();
+        }
+        var result = Ask(backward ? "?" : "/", onChange: Live);
+        if (result == null)
+        {
+            _query = old;
+            _cursor = origin;
+            Clamp();
+            Message = "";
+        }
+        else if (result.Length == 0)
+        {
+            // empty pattern repeats the previous search, like vim
+            _query = old;
+            _queryBackward = backward;
+            if (old != null) Search(!backward, origin);
+        }
+        else
+        {
+            _query = result;
+            _queryBackward = backward;
+            if (!Search(!backward, origin, skipCurrent: false))
+            {
+                _cursor = origin;
+                Clamp();
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- commands
+    /// <summary>Returns true to quit.</summary>
+    bool Command(string line)
+    {
+        var parts = line.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return false;
+        string cmd = parts[0], arg = parts.Length > 1 ? parts[1].Trim().Trim('"') : "";
+        switch (cmd)
+        {
+            case "q" or "q!" or "qa" or "quit" or "x" or "wq":
+                return true;
+            case var d when int.TryParse(d, out int nb):
+                _cursor = nb - 1;
+                Clamp();
+                break;
+            case "add" or "a":
+                AddFolder(arg.Length > 0 ? arg : Environment.CurrentDirectory);
+                break;
+            case "rmdir" or "rmfolder":
+            {
+                var f = arg.Length > 0 ? arg : Environment.CurrentDirectory;
+                Message = _lib.RemoveFolder(f) ? $"Stopped watching {f} (its books stay listed)" : $"Not a watched folder: {f}";
+                break;
+            }
+            case "folders" or "dirs":
+            {
+                var folders = _lib.Folders();
+                Popup("Watched folders", folders.Count > 0 ? folders : ["(none) — add one with :add DIR or a"]);
+                break;
+            }
+            case "rescan" or "scan":
+                Rescan();
+                break;
+            case "sort" when Sorts.Contains(arg):
+                _sort = arg;
+                RebuildView();
+                break;
+            case "filter" when Filters.Contains(arg):
+                _filter = arg;
+                RebuildView();
+                break;
+            case "help" or "h":
+                Popup("Help", HelpText.Split('\n'));
+                break;
+            case "stats":
+                Popup("Stats", StatsLines());
+                break;
+            case "noh" or "nohlsearch":
+                _query = null;
+                break;
+            case "import":
+            {
+                var dir = AppPaths.EpyDir;
+                if (dir == null) Message = "No epy data found (~/.epy)";
+                else
+                {
+                    try { Message = _lib.ImportEpy(dir); }
+                    catch (Exception e) { Message = "Import failed: " + e.Message; }
+                    Reload();
+                }
+                break;
+            }
+            default:
+                Message = $"Not an editor command: {line.Trim()}";
+                break;
+        }
+        return false;
+    }
+
+    void AddFolder(string folder)
+    {
+        string added;
+        try { added = _lib.AddFolder(folder); }
+        catch (ArgumentException e)
+        {
+            Message = e.Message;
+            return;
+        }
+        Rescan();
+        Message = $"Watching {AppPaths.ShortPath(added)}. " + Message;
+    }
+
+    // --------------------------------------------------------------- main loop
+    /// <summary>Returns the path of the book to open, or null to quit.</summary>
+    public string? Run()
+    {
+        while (true)
+        {
+            Clamp();
+            Draw();
+            var k = GetKey(wake: true);
+            if (k == Key.Wake) continue;
+            if (k == Key.Resize)
+            {
+                _scr.Resize();
+                Clamp();
+                continue;
+            }
+            bool hadMessage = Message.Length > 0;
+            Message = "";
+
+            // count prefix (0 only continues a count)
+            if (k.IsDigit && (k.Name != "0" || _count.Length > 0) && _pending.Length == 0)
+            {
+                _count += k.Name;
+                continue;
+            }
+            int? count = _count.Length > 0 ? int.Parse(_count.Length > 6 ? _count[..6] : _count) : null;
+            _count = "";
+            int n = count ?? 1;
+            int half = Math.Max(1, ListRows / 2);
+
+            string pending = _pending;
+            _pending = "";
+            if (pending == "g")
+            {
+                if (k.Name == "g") _cursor = (count ?? 1) - 1;
+                continue;
+            }
+            if (pending == "d")
+            {
+                if (k.Name == "d") RemoveCurrent();
+                continue;
+            }
+            if (pending == "Z")
+            {
+                if (k.Name is "Z" or "Q") return null;
+                continue;
+            }
+
+            switch (k.Name)
+            {
+                case "j" or "<Down>" or "<C-n>" or "<C-e>": _cursor += n; break;
+                case "k" or "<Up>" or "<C-p>" or "<C-y>": _cursor -= n; break;
+                case "g" or "d" or "Z":
+                    _pending = k.Name;
+                    _count = count?.ToString() ?? "";
+                    break;
+                case "G" or "<End>": _cursor = count is { } c ? c - 1 : _view.Count - 1; break;
+                case "<Home>": _cursor = 0; break;
+                case "<C-d>": _cursor += half; _top += half; break;
+                case "<C-u>": _cursor -= half; _top = Math.Max(0, _top - half); break;
+                case "<C-f>" or "<PgDn>": _cursor += ListRows * n; _top += ListRows * n; break;
+                case "<C-b>" or "<PgUp>": _cursor -= ListRows * n; _top = Math.Max(0, _top - ListRows * n); break;
+                case "H": _cursor = _top + (n - 1); break;
+                case "M": _cursor = _top + Math.Min(ListRows, _view.Count - _top) / 2; break;
+                case "L": _cursor = _top + Math.Min(ListRows, _view.Count - _top) - n; break;
+                case "l" or "o" or "<Enter>" or "<Right>":
+                {
+                    var b = Current;
+                    if (b == null) break;
+                    if (!b.Exists)
+                    {
+                        Message = $"File not found: {b.Path}";
+                        break;
+                    }
+                    return b.Path;
+                }
+                case "/": StartSearch(backward: false); break;
+                case "?" or "<F1>": Popup("Help", HelpText.Split('\n')); break;
+                case "n" or "N":
+                    if (_query == null)
+                    {
+                        Message = "No previous search pattern";
+                        break;
+                    }
+                    bool forward = (k.Name == "n") != _queryBackward;
+                    for (int i = 0; i < n; i++) Search(forward);
+                    break;
+                case "<Esc>":
+                    if (hadMessage || _query != null) _query = null;
+                    break;
+                case "f" or "<Tab>":
+                    _filter = Filters[(Array.IndexOf(Filters, _filter) + 1) % Filters.Length];
+                    _top = 0;
+                    RebuildView();
+                    break;
+                case "<S-Tab>":
+                    _filter = Filters[(Array.IndexOf(Filters, _filter) + Filters.Length - 1) % Filters.Length];
+                    _top = 0;
+                    RebuildView();
+                    break;
+                case "s":
+                    _sort = Sorts[(Array.IndexOf(Sorts, _sort) + 1) % Sorts.Length];
+                    RebuildView();
+                    Message = $"Sort: {_sort}";
+                    break;
+                case "S":
+                    _reverse = !_reverse;
+                    RebuildView();
+                    break;
+                case "i":
+                    if (_scr.Cols < 90) _infoFull = !_infoFull;
+                    else _showInfo = !_showInfo;
+                    break;
+                case "c":
+                    if (_store == null) Message = _coversWhy.Length > 0 ? _coversWhy : "Covers are unavailable";
+                    else
+                    {
+                        _showCovers = !_showCovers;
+                        Message = _showCovers ? "Covers on" : "Covers off";
+                    }
+                    break;
+                case "t": Popup("Stats", StatsLines()); break;
+                case "m": ToggleFinished(); break;
+                case "U":
+                {
+                    var b = Current;
+                    if (b == null) break;
+                    _lib.SetStatus(b.Key, Status.Unread);
+                    Reload();
+                    Message = $"Marked unread: {b.DisplayTitle}";
+                    break;
+                }
+                case "R":
+                {
+                    var b = Current;
+                    if (b != null && Confirm($"Reset reading progress of '{TextWidth.Fit(b.DisplayTitle, 40, pad: false)}'?"))
+                    {
+                        _lib.ResetProgress(b.Key);
+                        Reload();
+                        Message = "Progress reset";
+                    }
+                    break;
+                }
+                case "u":
+                    if (_undo.Count > 0)
+                    {
+                        var key = _undo.Pop();
+                        _lib.UnhideBook(key);
+                        Reload(key);
+                        Message = "Restored";
+                    }
+                    else Message = "Already at oldest change";
+                    break;
+                case "a":
+                {
+                    var folder = Ask("Add folder: ", Environment.CurrentDirectory);
+                    if (!string.IsNullOrEmpty(folder)) AddFolder(folder);
+                    break;
+                }
+                case "r": Rescan(); break;
+                case ":":
+                {
+                    var line = Ask(":");
+                    if (!string.IsNullOrEmpty(line) && Command(line)) return null;
+                    break;
+                }
+                case "<C-l>":
+                    _scr.Invalidate();
+                    Reload();
+                    break;
+                case "q" or "<C-c>":
+                    return null;
+            }
+        }
+    }
+
+    void ToggleFinished()
+    {
+        var b = Current;
+        if (b == null) return;
+        if (b.Status == Status.Finished)
+        {
+            // auto-finished by progress needs an explicit override to undo
+            var status = (b.Progress ?? 0) >= _lib.FinishedThreshold ? Status.Reading : null;
+            _lib.SetStatus(b.Key, status);
+            Message = $"Not finished: {b.DisplayTitle}";
+        }
+        else
+        {
+            _lib.SetStatus(b.Key, Status.Finished);
+            Message = $"Finished: {b.DisplayTitle}";
+        }
+        Reload();
+    }
+
+    void RemoveCurrent()
+    {
+        var b = Current;
+        if (b == null) return;
+        _lib.HideBook(b.Key);
+        _undo.Push(b.Key);
+        Reload();
+        Message = $"Removed '{TextWidth.Fit(b.DisplayTitle, 40, pad: false)}' from the list (u to undo)";
+    }
+}

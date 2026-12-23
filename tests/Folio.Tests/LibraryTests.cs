@@ -1,0 +1,141 @@
+using Folio.Data;
+using Microsoft.Data.Sqlite;
+
+namespace Folio.Tests;
+
+public sealed class LibraryTests : IDisposable
+{
+    readonly string _dir = Path.Combine(Path.GetTempPath(), "folio-tests-" + Guid.NewGuid().ToString("N"));
+    readonly Library _lib;
+
+    public LibraryTests()
+    {
+        Directory.CreateDirectory(_dir);
+        _lib = new Library(Path.Combine(_dir, "folio.db"));
+    }
+
+    public void Dispose()
+    {
+        _lib.Dispose();
+        SqliteConnection.ClearAllPools();
+        try { Directory.Delete(_dir, true); } catch (IOException) { }
+    }
+
+    string Book(string name)
+    {
+        var p = Path.Combine(_dir, name);
+        File.WriteAllText(p, "x");
+        return p;
+    }
+
+    [Fact]
+    public void Status_follows_progress_and_overrides()
+    {
+        var path = Book("a.epub");
+        _lib.UpsertBook(path, "A", "Author");
+        var key = Library.PathKey(path);
+        Assert.Equal(Status.Unread, _lib.GetBook(key)!.Status);
+
+        _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), 0.5, new Formats.BookMeta("A", "Author"));
+        Assert.Equal(Status.Reading, _lib.GetBook(key)!.Status);
+
+        _lib.SetStatus(key, Status.Finished);
+        var b = _lib.GetBook(key)!;
+        Assert.Equal(Status.Finished, b.Status);
+        Assert.NotNull(b.FinishedAt);
+
+        _lib.ResetProgress(key);
+        b = _lib.GetBook(key)!;
+        Assert.Equal(Status.Unread, b.Status);
+        Assert.Null(_lib.GetReadingState(key));
+    }
+
+    [Fact]
+    public void Sessions_finish_books_and_clear_unread_marks()
+    {
+        var path = Book("b.fb2");
+        _lib.UpsertBook(path);
+        var key = Library.PathKey(path);
+        _lib.SetStatus(key, Status.Unread);
+        _lib.RecordSession(key, DateTime.Now.AddMinutes(-30), 3, 0.1, 0.2); // too short: ignored
+        Assert.Equal(0, _lib.GetBook(key)!.Sessions);
+        _lib.RecordSession(key, DateTime.Now.AddMinutes(-30), 1800, 0.5, 0.995);
+        var b = _lib.GetBook(key)!;
+        Assert.Equal(1, b.Sessions);
+        Assert.Null(b.StatusOverride);
+        Assert.NotNull(b.FinishedAt);
+        Assert.Single(_lib.SessionsFor(key));
+    }
+
+    [Fact]
+    public void Bookmarks_are_unique_per_name()
+    {
+        var path = Book("c.epub");
+        var key = Library.PathKey(path);
+        Assert.True(_lib.AddBookmark(key, "x", new ReadingState(1, 80, 5, 0.2)));
+        Assert.False(_lib.AddBookmark(key, "x", new ReadingState(2, 80, 5, 0.2)));
+        Assert.Single(_lib.Bookmarks(key));
+        _lib.DeleteBookmark(key, "x");
+        Assert.Empty(_lib.Bookmarks(key));
+    }
+
+    [Fact]
+    public void Imports_epy_and_epyl_data()
+    {
+        var epy = Path.Combine(_dir, "epy");
+        Directory.CreateDirectory(epy);
+        var book = Book("Книга.epub");
+        using (var c = new SqliteConnection($"Data Source={Path.Combine(epy, "states.db")};Pooling=False"))
+        {
+            c.Open();
+            var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE reading_states (filepath TEXT PRIMARY KEY, content_index INTEGER, textwidth INTEGER, row INTEGER, rel_pctg REAL);
+                CREATE TABLE library (last_read DATETIME DEFAULT (datetime('now','localtime')), filepath TEXT PRIMARY KEY, title TEXT, author TEXT, reading_progress REAL);
+                CREATE TABLE bookmarks (id TEXT PRIMARY KEY, filepath TEXT, name TEXT, content_index INTEGER, textwidth INTEGER, row INTEGER, rel_pctg REAL);
+                INSERT INTO reading_states VALUES ($p, 3, 80, 160, 0.54);
+                INSERT INTO library VALUES ('2026-12-17 17:13:55', $p, 'Весенний снег', 'Мисима', 0.017);
+                INSERT INTO bookmarks VALUES ('id1', $p, 'тут', 2, 80, 10, 0.25);
+                """;
+            cmd.Parameters.AddWithValue("$p", book);
+            cmd.ExecuteNonQuery();
+        }
+        using (var c = new SqliteConnection($"Data Source={Path.Combine(epy, "library.db")};Pooling=False"))
+        {
+            c.Open();
+            var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE books (key TEXT PRIMARY KEY, path TEXT NOT NULL, title TEXT, author TEXT, size INTEGER DEFAULT 0, mtime REAL DEFAULT 0, added TEXT, hidden INTEGER DEFAULT 0, status TEXT, finished_at TEXT);
+                CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, started TEXT NOT NULL, seconds REAL NOT NULL, progress_start REAL, progress_end REAL);
+                CREATE TABLE folders (path TEXT PRIMARY KEY);
+                INSERT INTO books VALUES ($k, $p, NULL, NULL, 1, 0, '2026-12-01 10:00:00', 0, 'finished', '2026-12-10 10:00:00');
+                INSERT INTO sessions (key, started, seconds, progress_start, progress_end) VALUES ($k, '2026-12-17 17:00:00', 600, 0.0, 0.017);
+                INSERT INTO folders VALUES ($d);
+                """;
+            cmd.Parameters.AddWithValue("$k", Library.PathKey(book));
+            cmd.Parameters.AddWithValue("$p", book);
+            cmd.Parameters.AddWithValue("$d", _dir);
+            cmd.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+
+        var msg = _lib.ImportEpy(epy);
+        Assert.Contains("1 books", msg);
+        var b = _lib.GetBook(Library.PathKey(book))!;
+        Assert.Equal("Весенний снег", b.Title);
+        Assert.Equal(0.017, b.Progress);
+        Assert.Equal(Status.Finished, b.Status);
+        Assert.Equal(600, b.TimeSpent);
+        Assert.Equal(new DateTime(2026, 12, 1, 10, 0, 0), b.Added);
+        var rs = _lib.GetReadingState(Library.PathKey(book))!;
+        Assert.Equal(3, rs.Chapter);
+        Assert.Equal(0, rs.TextWidth); // "use the relative position"
+        Assert.Equal(0.54, rs.RelPctg);
+        Assert.Single(_lib.Bookmarks(Library.PathKey(book)));
+        Assert.Single(_lib.Folders());
+
+        // running it again does not duplicate anything
+        _lib.ImportEpy(epy);
+        Assert.Equal(1, _lib.GetBook(Library.PathKey(book))!.Sessions);
+    }
+}

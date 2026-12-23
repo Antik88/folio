@@ -48,6 +48,7 @@ public sealed class ReaderView
     int _chapter, _row, _width, _singleWidth;
     int _spread;
     readonly ThemeConfig _themes;
+    readonly Keymap _promptKeys;
     readonly double _idleSeconds;
     int _theme;
     bool _showProgress;
@@ -83,7 +84,8 @@ public sealed class ReaderView
         _term = term;
         _scr = scr;
         _set = cfg.Reader;
-        _km = cfg.Keys;
+        _km = cfg.ReaderKeys;
+        _promptKeys = cfg.PromptKeys;
         _themes = cfg.Theme;
         _idleSeconds = cfg.Tracker.IdleMinutes * 60.0;
         _lib = lib;
@@ -94,7 +96,7 @@ public sealed class ReaderView
         _spread = _set.StartWithDoubleSpread ? 2 : 1;
         _theme = Math.Max(0, _themes.Reader.FindIndex(t => string.Equals(t.Name, _themes.Start, StringComparison.OrdinalIgnoreCase)));
         _images = _set.ImagesInText ? new InlineImages(book) : null;
-        _win = new Windows(term, scr, _km, () => Render(flush: false));
+        _win = new Windows(term, scr, _km, cfg.WindowKeys, () => Theme.Selection, () => Render(flush: false));
         _docs = new Document?[book.ChapterCount];
         _progressAtStart = lib.ProgressOf(_key);
         _total = lib.TotalOf(_key);
@@ -341,9 +343,15 @@ public sealed class ReaderView
             if (_checkpoint != null) _checkpoint = null;
             _status = null;
 
-            if (k.IsDigit)
+            if (k.IsDigit && _km.Pending.Length == 0)
             {
                 _count += k.Name;
+                continue;
+            }
+            k = _km.Feed(k);
+            if (k == Key.None)
+            {
+                if (_km.Pending.Length == 0) _count = "";
                 continue;
             }
             int count = _count.Length > 0 ? int.Parse(_count.Length > 6 ? _count[..6] : _count) : 1;
@@ -391,13 +399,13 @@ public sealed class ReaderView
 
         if (_km.Is("ScrollDown", k))
         {
-            if (_spread == 2) return new Key(_km.First("PageDown"));
+            if (_spread == 2) return Keymap.Do("PageDown");
             if (count > 1) _checkpoint = _row + TextRows - 1;
             ScrollDown(count);
         }
         else if (_km.Is("ScrollUp", k))
         {
-            if (_spread == 2) return new Key(_km.First("PageUp"));
+            if (_spread == 2) return Keymap.Do("PageUp");
             if (count > 1) _checkpoint = _row - 1;
             ScrollUp(count);
         }
@@ -462,7 +470,7 @@ public sealed class ReaderView
             else SetWidth(Math.Clamp(count, 20, Cols - 4));
         }
         else if (_km.Is("RegexSearch", k)) return StartSearch();
-        else if (k.Name is "n" or "N" && _search != null) return SearchLoop(k.Name == "n");
+        else if (_search != null && (_km.Is("NextMatch", k) || _km.Is("PrevMatch", k))) return SearchLoop(_km.Is("NextMatch", k));
         else if (_km.Is("OpenImage", k)) return OpenImage();
         else if (_km.Is("SwitchColor", k))
         {
@@ -520,7 +528,7 @@ public sealed class ReaderView
             SetSpread(_spread == 1 ? 2 : 1);
             Go(st.Chapter, rel: st.RelPctg);
         }
-        else if (k.Name == "<C-l>") _scr.Invalidate();
+        else if (_km.Is("Redraw", k)) _scr.Invalidate();
         return null;
     }
 
@@ -700,18 +708,19 @@ public sealed class ReaderView
     string HelpText()
     {
         var sb = new StringBuilder("Key Bindings:\n");
-        int dig = _km.UserKeys.Max(u => TextWidth.Of(u.Keys)) + 2;
-        foreach (var (action, keys) in _km.UserKeys)
-            sb.Append(TextWidth.PadLeft(keys, dig)).Append("  ").Append(Regex.Replace(action, "(?<!^)([A-Z])", " $1")).Append('\n');
-        sb.Append("\nAlso: arrows, PgUp/PgDn, Space, Home/End, Tab (contents), Enter (choose in a list), Esc / Ctrl-C (back to the library).");
-        sb.Append("\nn / N repeat the last search; a count before c picks a colour theme (0c 1c 2c, see theme.json); before = sets the width (60=).");
-        sb.Append("\nm + digit marks the position, ` + digit jumps back to it.");
+        int dig = Keymap.Reader.Max(d => TextWidth.Of(_km.KeysOf(d.Action))) + 2;
+        foreach (var (action, _) in Keymap.Reader)
+            sb.Append(TextWidth.PadLeft(_km.KeysOf(action), dig)).Append("  ").Append(Regex.Replace(action, "(?<!^)([A-Z])", " $1")).Append('\n');
+        string color = _km.First("SwitchColor"), width = _km.First("SetWidth"), mark = _km.First("MarkPosition"), jump = _km.First("JumpToPosition");
+        sb.Append("\nYou can change every key in keys.json.");
+        sb.Append($"\nA count before {color} picks a colour theme (0{color} 1{color} 2{color}, see theme.json); before {width} sets the width (60{width}).");
+        sb.Append($"\n{mark} + digit marks the position, {jump} + digit jumps back to it.");
         return sb.ToString();
     }
 
     Key? AddBookmark()
     {
-        var name = Prompt.Read(_term, _scr, " Add bookmark:", () => Render(flush: false), prefixStyle: new Style(Attr: Attr.Reverse), textStyle: Style.Default);
+        var name = Prompt.Read(_term, _scr, _promptKeys, " Add bookmark:", () => Render(flush: false), prefixStyle: Theme.Status, textStyle: Style.Default);
         if (string.IsNullOrEmpty(name)) return null;
         if (!_lib.AddBookmark(_key, name, State()))
             return _win.Text("Error: Add Bookmarks", $"Bookmark with name '{name}' already exists.", ["ShowBookmarks"]);
@@ -750,7 +759,7 @@ public sealed class ReaderView
         var client = External.DictionaryClient(_set);
         if (client == null)
             return _win.Text("Dictionary", "No dictionary program found (sdcv, dict or wkdict), or set DictionaryClient in the config.", ["DefineWord"]);
-        var word = Prompt.Read(_term, _scr, " Define:", () => Render(flush: false), prefixStyle: new Style(Attr: Attr.Reverse), textStyle: Style.Default);
+        var word = Prompt.Read(_term, _scr, _promptKeys, " Define:", () => Render(flush: false), prefixStyle: Theme.Status, textStyle: Style.Default);
         if (string.IsNullOrWhiteSpace(word)) return null;
         _win.Busy("Loading...");
         var (ok, text) = External.Define(client, word.Trim());
@@ -769,7 +778,7 @@ public sealed class ReaderView
         int pick = 0;
         if (rows.Count > 1)
         {
-            // choose with j/k, open with Enter / f
+            // choose with ScrollDown / ScrollUp, open with Follow
             while (true)
             {
                 Render(flush: false);
@@ -779,7 +788,7 @@ public sealed class ReaderView
                 _scr.Cursor = (y, x);
                 _scr.Flush();
                 _scr.Cursor = null;
-                var k = _term.ReadKey();
+                var k = _km.Feed(_term.ReadKey());
                 if (_km.Is("Quit", k)) return null;
                 if (_km.Is("Follow", k)) break;
                 if (_km.Is("ScrollDown", k)) pick = (pick + 1) % rows.Count;
@@ -810,7 +819,7 @@ public sealed class ReaderView
     // -------------------------------------------------------------- search
     Key? StartSearch()
     {
-        var text = Prompt.Read(_term, _scr, " Regex:", () => Render(flush: false), prefixStyle: new Style(Attr: Attr.Reverse), textStyle: Style.Default);
+        var text = Prompt.Read(_term, _scr, _promptKeys, " Regex:", () => Render(flush: false), prefixStyle: Theme.Status, textStyle: Style.Default);
         if (string.IsNullOrEmpty(text)) return null;
         try
         {
@@ -829,8 +838,8 @@ public sealed class ReaderView
     List<SearchHit> FindAll() => _search == null ? new() : TextSearch.FindAll(_lines, _search);
 
     /// <summary>
-    /// Search mode (like epy): n / N step through results and on into other
-    /// chapters, q / Esc leaves it; any other key leaves it and is handled normally.
+    /// Search mode (like epy): NextMatch / PrevMatch step through results and on into other
+    /// chapters, Quit leaves it; any other key leaves it and is handled normally.
     /// </summary>
     Key? SearchLoop(bool forward, bool fresh = false)
     {
@@ -875,10 +884,11 @@ public sealed class ReaderView
             while (target < _row) _row = Math.Max(0, _row - Page);
             _status = $" Searching: {_searchText} --- Res {idx + 1}/{found.Count} Ch {CurrentChapter + 1}/{_docs.Length} ";
             Render();
-            var k = _term.ReadKey(wake: () => _images?.Ready == true);
+            var k = _km.Feed(_term.ReadKey(wake: () => _images?.Ready == true));
             Tick();
-            if (k.Name == "n") { _searchForward = true; forward = true; idx++; continue; }
-            if (k.Name == "N") { _searchForward = false; forward = false; idx--; continue; }
+            if (k == Key.None) continue;
+            if (_km.Is("NextMatch", k)) { _searchForward = true; forward = true; idx++; continue; }
+            if (_km.Is("PrevMatch", k)) { _searchForward = false; forward = false; idx--; continue; }
             if (k == Key.Resize || k == Key.Wake)
             {
                 if (k == Key.Resize) OnResize();
@@ -911,7 +921,7 @@ public sealed class ReaderView
             else if (l.Text.EndsWith(Layout.SoftBreak)) sb.Append(l.Text.TrimStart()[..^2]); // the word goes on
             else sb.Append(l.Text.Trim()).Append(' ');
         }
-        _scr.Put(Rows - 1, 0, " Speaking! ", new Style(Attr: Attr.Reverse));
+        _scr.Put(Rows - 1, 0, " Speaking! ", Theme.Status);
         _scr.Flush();
         try
         {
@@ -925,7 +935,7 @@ public sealed class ReaderView
                     // page done: turn it and keep going, stop at the end of the book
                     bool atEnd = _lines.Count - _row <= Page && (_seamless || _chapter == _docs.Length - 1);
                     if (atEnd) _speaking = false;
-                    else Handle(new Key(_km.First("PageDown")), 1, false, "");
+                    else Handle(Keymap.Do("PageDown"), 1, false, "");
                     return Key.None;
                 }
                 if (_km.Is("Quit", k) || _km.Is("TTSToggle", k))
@@ -957,7 +967,8 @@ public sealed class ReaderView
     int TextX() => _spread == 1 ? Math.Max(0, (Cols - _width) / 2) : SpreadLeft;
     int TextXAlt() => SpreadLeft + _width + SpreadMiddle;
 
-    Style ThemeStyle() => new(_themes.Reader[_theme].Foreground.Value, _themes.Reader[_theme].Background.Value);
+    ReaderTheme Theme => _themes.Reader[_theme];
+    Style ThemeStyle() => new(Theme.Foreground.Value, Theme.Background.Value);
 
     void Loader(string sub)
     {
@@ -999,7 +1010,7 @@ public sealed class ReaderView
             _scr.Put(0, Cols - total.Length, total);
             _scr.Put(1, Cols - now.Length, now);
         }
-        if (_status != null) _scr.Put(Rows - 1, 0, TextWidth.Fit(_status, Cols - 1, pad: false), new Style(Attr: Attr.Reverse));
+        if (_status != null) _scr.Put(Rows - 1, 0, TextWidth.Fit(_status, Cols - 1, pad: false), Theme.Status);
         if (flush) _scr.Flush();
     }
 
@@ -1009,7 +1020,7 @@ public sealed class ReaderView
         var line = _lines[idx];
         string text = line.Text;
         bool drawn = line.ImageCells.Rows > 0 && _images!.DrawRow(_scr, y, x + (_width - line.ImageCells.Cols) / 2, line);
-        if (line.Code) _scr.Fill(y, x, _width, CodeStyle);
+        if (line.Code) _scr.Fill(y, x, _width, new Style(Theme.CodeForeground.Value, Theme.CodeBackground.Value));
         if (text.Length == 0) return;
 
         // search hits on this line: (start, end, current)
@@ -1043,10 +1054,6 @@ public sealed class ReaderView
             _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
     }
 
-    // code has its own background, so these colours are readable in every theme
-    static readonly Style CodeStyle = new(252, 237);
-    const int CommentColor = 246, StringColor = 114, KeywordColor = 176;
-
     Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
     {
         var ts = line.StyleAt(i);
@@ -1054,12 +1061,23 @@ public sealed class ReaderView
         if ((ts & TextStyle.Bold) != 0) a |= Attr.Bold;
         if ((ts & TextStyle.Italic) != 0) a |= Attr.Italic;
         if ((ts & TextStyle.Underline) != 0 || underline) a |= Attr.Underline;
+        bool current = false;
         if (hits != null)
             foreach (var (s, e, cur) in hits)
-                if (i >= s && i < e) a |= cur ? Attr.Reverse : Attr.Underline;
+                if (i >= s && i < e)
+                {
+                    if (cur) current = true;
+                    else a |= Attr.Underline;
+                }
+        var st = LineStyle(line, ts, a);
+        return current ? st.Over(Theme.Selection) : st;
+    }
+
+    Style LineStyle(Line line, TextStyle ts, Attr a)
+    {
         if (line.Code || (ts & TextStyle.Code) != 0)
-            return new Style((ts & TextStyle.Comment) != 0 ? CommentColor : (ts & TextStyle.String) != 0 ? StringColor
-                : (ts & TextStyle.Keyword) != 0 ? KeywordColor : CodeStyle.Fg, CodeStyle.Bg, a);
-        return new Style(line.Kind == LineKind.Heading ? _themes.Reader[_theme].Heading.Value : -1, Attr: a);
+            return new Style(((ts & TextStyle.Comment) != 0 ? Theme.CodeComment : (ts & TextStyle.String) != 0 ? Theme.CodeString
+                : (ts & TextStyle.Keyword) != 0 ? Theme.CodeKeyword : Theme.CodeForeground).Value, Theme.CodeBackground.Value, a);
+        return new Style(line.Kind == LineKind.Heading ? Theme.Heading.Value : -1, Attr: a);
     }
 }

@@ -63,46 +63,40 @@ public sealed class LibraryView
         [Status.Reading] = "●", [Status.Unread] = "○", [Status.Finished] = "✓",
     };
 
-    const string HelpText = """
-         Movement
-           j / k  ↓ / ↑      down / up  (takes a count: 5j)
-           gg / G            first / last book  (12G goes to book 12)
-           Ctrl-d / Ctrl-u   half page down / up
-           Ctrl-f / Ctrl-b   page down / up
-           H / M / L         top / middle / bottom of the screen
+    /// <summary>The help: a title without an action starts a group.</summary>
+    static readonly (string Action, string Text)[] Help =
+    [
+        ("", "Movement (takes a count: 5j)"),
+        ("Down", "down"), ("Up", "up"), ("Top", "first book (12gg goes to book 12)"), ("Bottom", "last book"),
+        ("HalfPageDown", "half a page down"), ("HalfPageUp", "half a page up"), ("PageDown", "page down"), ("PageUp", "page up"),
+        ("ScreenTop", "top of the screen"), ("ScreenMiddle", "middle of the screen"), ("ScreenBottom", "bottom of the screen"),
+        ("", "Opening"),
+        ("Open", "read the book"),
+        ("", "Search & view"),
+        ("Search", "search (title, author, file name), live as you type"), ("NextMatch", "next match"), ("PrevMatch", "previous match"),
+        ("ClearSearch", "clear search and count"),
+        ("Filter", "filter: all → reading → unread → finished"), ("PrevFilter", "the same filters backwards"),
+        ("Sort", "cycle sort order"), ("ReverseSort", "reverse sort order"),
+        ("Details", "toggle the details panel"), ("Covers", "toggle book covers in the details panel"),
+        ("Tracker", "reading tracker (goal, streak, calendar, totals)"),
+        ("", "Tracking"),
+        ("ToggleFinished", "toggle finished"), ("MarkUnread", "mark unread"), ("ResetTotal", "set the total back to the current position"),
+        ("ResetProgress", "reset progress (asks first; bookmarks and sessions stay)"),
+        ("Remove", "remove from list (progress kept)"), ("Undo", "undo the removal"),
+        ("Delete", "delete the book: file, progress and bookmarks (asks first)"),
+        ("", "Library"),
+        ("AddFolder", "add a folder to watch (scanned recursively)"), ("Rescan", "rescan watched folders"),
+        ("Command", "commands, see below"), ("Redraw", "draw the screen again"), ("Help", "this help"), ("Quit", "quit"),
+    ];
 
-         Opening
-           l  o  Enter  →    read the book (q in the reader returns here)
+    const string HelpEnd = """
 
-         Search & view
-           /                 search (title, author, file name), live as you type
-           n / N             next / previous match
-           Esc               clear search and count
-           f  Tab            filter: all → reading → unread → finished
-           s / S             cycle sort / reverse sort order
-           i                 toggle the details panel
-           c                 toggle book covers in the details panel
-           t                 reading tracker (goal, streak, calendar, totals)
+         Commands
+           :q  :add DIR  :rmdir DIR  :folders  :rescan  :sort NAME  :filter NAME  :N (go to book N)
+           :import (bring over epy's progress again)
+           :export FILE (all reading sessions as CSV)
 
-         Tracking
-           m                 toggle finished
-           U                 mark unread
-           r                 set the total back to the current position
-           R                 reset progress (asks first; bookmarks and sessions stay)
-           dd                remove from list (progress kept), u to undo
-
-         Library
-           D                 delete the book: file to the Recycle Bin, progress and
-                             bookmarks deleted (asks first; sessions stay)
-           a                 add a folder to watch (scanned recursively)
-           Ctrl-r            rescan watched folders
-           ?                 this help
-           :                 commands: :q  :add DIR  :rmdir DIR  :folders
-                             :rescan  :sort NAME  :filter NAME  :N (go to book N)
-                             :import (bring over epy's progress again)
-                             :export FILE (all reading sessions as CSV)
-           q  ZZ             quit
-
+         You can change every key in keys.json.
          Keys follow the physical keyboard, so they work with a Russian or Belarusian layout too.
          Settings: config.json, reader.json, theme.json, keys.json, tracker.json (folio --config).
         """;
@@ -113,7 +107,7 @@ public sealed class LibraryView
     readonly Settings _set;
     readonly LibraryTheme _theme;
     readonly TrackerConfig _goals;
-    readonly LibraryKeymap _keys;
+    readonly Keymap _keys, _windowKeys, _promptKeys;
     Tracker _tracker = null!;
     List<Book> _books = new();
     List<Book> _view = new();
@@ -123,7 +117,7 @@ public sealed class LibraryView
     string? _query;
     bool _queryBackward;
     bool _showInfo = true, _infoFull;
-    string _count = "", _pending = "";
+    string _count = "";
     readonly Stack<string> _undo = new();
     public string Message = "";
 
@@ -146,7 +140,9 @@ public sealed class LibraryView
         var set = _set = cfg.Setting;
         _theme = cfg.Theme.Library;
         _goals = cfg.Tracker;
-        _keys = new LibraryKeymap(cfg.KeyBindings.Library);
+        _keys = cfg.LibraryKeys;
+        _windowKeys = cfg.WindowKeys;
+        _promptKeys = cfg.PromptKeys;
         if (Filters.Contains(set.LibraryFilter)) _filter = set.LibraryFilter;
         if (Sorts.Contains(set.LibrarySort)) _sort = set.LibrarySort;
         _reverse = set.LibraryReverseSort;
@@ -202,7 +198,7 @@ public sealed class LibraryView
     {
         if (_lib.Folders().Count == 0)
         {
-            Message = "No watched folders yet: press a to add one";
+            Message = $"No watched folders yet: press {_keys.First("AddFolder")} to add one";
             return;
         }
         var targets = _lib.ScanTargets();
@@ -293,7 +289,7 @@ public sealed class LibraryView
         Put(y0, 0, TextWidth.Fit($"   {_view.Count} shown", width - rightW) + TextWidth.Fit(wide ? "PROGRESS" : "", wide ? 13 : 0) + "   %  LAST READ", Muted);
         if (_view.Count == 0)
         {
-            var hint = _books.Count > 0 ? "No books match this filter." : "Library is empty: press a to add a folder, or open a book with folio PATH.";
+            var hint = _books.Count > 0 ? "No books match this filter." : $"Library is empty: press {_keys.First("AddFolder")} to add a folder, or open a book with folio PATH.";
             Put(y0 + 2, 3, hint, Muted);
             return;
         }
@@ -305,8 +301,7 @@ public sealed class LibraryView
             var b = _view[i];
             int y = y0 + 1 + row;
             bool sel = i == _cursor;
-            var baseAttr = sel ? Attr.Reverse : Attr.None;
-            Style S(Style s) => s with { Attr = s.Attr | baseAttr };
+            Style S(Style s) => sel ? s.Over(_theme.Selection) : s;
 
             string status = b.Status;
             string glyph;
@@ -424,15 +419,16 @@ public sealed class LibraryView
         if (Message.Length > 0) { text = Message; st = Accent; }
         else
         {
-            string pend = _count + _pending;
-            text = "j/k move · l open · / search · f filter · s sort · m finished · i info · ? help · q quit";
+            string pend = _count + _keys.Pending;
+            string F(string action) => _keys.First(action);
+            text = $"{F("Down")}/{F("Up")} move · {F("Open")} open · {F("Search")} search · {F("Filter")} filter · {F("Sort")} sort · {F("ToggleFinished")} finished · {F("Details")} info · {F("Help")} help · {F("Quit")} quit";
             if (pend.Length > 0) text = TextWidth.Fit(text, cols - pend.Length - 2) + "  " + pend;
             st = Muted;
         }
         Put(rows - 1, 0, TextWidth.Fit(text, cols - 1), st);
     }
 
-    /// <summary>Full-screen scrollable text; j/k/gg/G/Ctrl-d/Ctrl-u, q/Esc closes.</summary>
+    /// <summary>Full-screen scrollable text; the movement keys scroll, any other key closes.</summary>
     void Popup(string title, IReadOnlyList<string> lines, bool center = false)
     {
         int top = 0, width = lines.Max(TextWidth.Of);
@@ -445,27 +441,35 @@ public sealed class LibraryView
             int body = rows - 2;
             int x = center ? Math.Max(1, (cols - width) / 2) : 1, y = center ? Math.Max(1, 1 + (body - lines.Count) / 2) : 1;
             for (int i = 0; i < body && top + i < lines.Count; i++) Put(y + i, x, TextWidth.Fit(lines[top + i], cols - x - 1, pad: false));
-            Put(rows - 1, 0, TextWidth.Fit(" j/k scroll · q close", cols - 1), Muted);
+            Put(rows - 1, 0, TextWidth.Fit($" {_keys.First("Down")}/{_keys.First("Up")} scroll · {_keys.First("Quit")} close", cols - 1), Muted);
             _scr.Flush();
-            var k = _term.ReadKey();
+            var k = _keys.Feed(_term.ReadKey());
             int maxTop = Math.Max(0, lines.Count - body);
-            switch (k.Name)
+            switch (_keys.ActionOf(k))
             {
-                case "j" or "<Down>": top = Math.Min(maxTop, top + 1); break;
-                case "k" or "<Up>": top = Math.Max(0, top - 1); break;
-                case "<C-d>" or "<C-f>" or "<PgDn>" or " ": top = Math.Min(maxTop, top + body / 2); break;
-                case "<C-u>" or "<C-b>" or "<PgUp>": top = Math.Max(0, top - body / 2); break;
-                case "G": top = maxTop; break;
-                case "g": top = 0; break;
-                case "<Resize>": break;
-                default: return;
+                case "Down": top = Math.Min(maxTop, top + 1); break;
+                case "Up": top = Math.Max(0, top - 1); break;
+                case "HalfPageDown" or "PageDown": top = Math.Min(maxTop, top + body / 2); break;
+                case "HalfPageUp" or "PageUp": top = Math.Max(0, top - body / 2); break;
+                case "Bottom": top = maxTop; break;
+                case "Top": top = 0; break;
+                default:
+                    if (k == Key.Resize || k == Key.None) break;
+                    return;
             }
         }
     }
 
-    string[] HelpLines() => _keys.Changed.Count == 0 ? HelpText.Split('\n') :
-        [.. HelpText.Split('\n'), "", " Your keys (keys.json); they replace the default keys above",
-         .. _keys.Changed.Select(k => $"   {k.Keys,-17} {k.Action}")];
+    List<string> HelpLines()
+    {
+        int w = Help.Max(h => TextWidth.Of(_keys.KeysOf(h.Action))) + 2;
+        var lines = new List<string>();
+        foreach (var (action, text) in Help)
+            if (action.Length > 0) lines.Add("   " + TextWidth.Fit(_keys.KeysOf(action), w) + text);
+            else lines.AddRange(lines.Count > 0 ? ["", " " + text] : [" " + text]);
+        lines.AddRange(HelpEnd.ReplaceLineEndings("\n").Split('\n'));
+        return lines;
+    }
 
     // ----------------------------------------------------------------- input
     Key GetKey(bool wake = false)
@@ -475,14 +479,14 @@ public sealed class LibraryView
     }
 
     string? Ask(string prefix, string initial = "", Action<string>? onChange = null, bool backspaceCancels = true) =>
-        Prompt.Read(_term, _scr, prefix, () => Draw(flush: false), initial, onChange, backspaceCancels: backspaceCancels);
+        Prompt.Read(_term, _scr, _promptKeys, prefix, () => Draw(flush: false), initial, onChange, backspaceCancels: backspaceCancels);
 
     bool Confirm(string question)
     {
         Draw(flush: false);
-        Put(_scr.Rows - 1, 0, TextWidth.Fit(question + " [y/N] ", _scr.Cols - 1), ReadingC.With(Attr.Bold));
+        Put(_scr.Rows - 1, 0, TextWidth.Fit(question + $" ({_windowKeys.First("Yes")} = yes) ", _scr.Cols - 1), ReadingC.With(Attr.Bold));
         _scr.Flush();
-        return GetKey().Name is "y" or "Y";
+        return _windowKeys.Is("Yes", GetKey());
     }
 
     // ----------------------------------------------------------------- search
@@ -655,53 +659,38 @@ public sealed class LibraryView
             Message = "";
 
             // count prefix (0 only continues a count)
-            if (k.IsDigit && (k.Name != "0" || _count.Length > 0) && _pending.Length == 0)
+            if (k.IsDigit && (k.Name != "0" || _count.Length > 0) && _keys.Pending.Length == 0)
             {
                 _count += k.Name;
                 continue;
             }
-            k = new Key(_keys.Translate(k.Name), k.Char);
+            k = _keys.Feed(k);
+            if (k == Key.None)
+            {
+                if (_keys.Pending.Length == 0) _count = "";
+                continue;
+            }
             int? count = _count.Length > 0 ? int.Parse(_count.Length > 6 ? _count[..6] : _count) : null;
             _count = "";
             int n = count ?? 1;
             int half = Math.Max(1, ListRows / 2);
 
-            string pending = _pending;
-            _pending = "";
-            if (pending == "g")
+            var action = _keys.ActionOf(k);
+            switch (action)
             {
-                if (k.Name == "g") _cursor = (count ?? 1) - 1;
-                continue;
-            }
-            if (pending == "d")
-            {
-                if (k.Name == "d") RemoveCurrent();
-                continue;
-            }
-            if (pending == "Z")
-            {
-                if (k.Name is "Z" or "Q") return null;
-                continue;
-            }
-
-            switch (k.Name)
-            {
-                case "j" or "<Down>" or "<C-n>" or "<C-e>": _cursor += n; break;
-                case "k" or "<Up>" or "<C-p>" or "<C-y>": _cursor -= n; break;
-                case "g" or "d" or "Z":
-                    _pending = k.Name;
-                    _count = count?.ToString() ?? "";
-                    break;
-                case "G" or "<End>": _cursor = count is { } c ? c - 1 : _view.Count - 1; break;
-                case "<Home>": _cursor = 0; break;
-                case "<C-d>": _cursor += half; _top += half; break;
-                case "<C-u>": _cursor -= half; _top = Math.Max(0, _top - half); break;
-                case "<C-f>" or "<PgDn>": _cursor += ListRows * n; _top += ListRows * n; break;
-                case "<C-b>" or "<PgUp>": _cursor -= ListRows * n; _top = Math.Max(0, _top - ListRows * n); break;
-                case "H": _cursor = _top + (n - 1); break;
-                case "M": _cursor = _top + Math.Min(ListRows, _view.Count - _top) / 2; break;
-                case "L": _cursor = _top + Math.Min(ListRows, _view.Count - _top) - n; break;
-                case "l" or "o" or "<Enter>" or "<Right>":
+                case "Down": _cursor += n; break;
+                case "Up": _cursor -= n; break;
+                case "Top": _cursor = n - 1; break;
+                case "Remove": RemoveCurrent(); break;
+                case "Bottom": _cursor = count is { } c ? c - 1 : _view.Count - 1; break;
+                case "HalfPageDown": _cursor += half; _top += half; break;
+                case "HalfPageUp": _cursor -= half; _top = Math.Max(0, _top - half); break;
+                case "PageDown": _cursor += ListRows * n; _top += ListRows * n; break;
+                case "PageUp": _cursor -= ListRows * n; _top = Math.Max(0, _top - ListRows * n); break;
+                case "ScreenTop": _cursor = _top + (n - 1); break;
+                case "ScreenMiddle": _cursor = _top + Math.Min(ListRows, _view.Count - _top) / 2; break;
+                case "ScreenBottom": _cursor = _top + Math.Min(ListRows, _view.Count - _top) - n; break;
+                case "Open":
                 {
                     var b = Current;
                     if (b == null) break;
@@ -712,44 +701,44 @@ public sealed class LibraryView
                     }
                     return b.Path;
                 }
-                case "/": StartSearch(backward: false); break;
-                case "?" or "<F1>": Popup("Help", HelpLines()); break;
-                case "n" or "N":
+                case "Search": StartSearch(backward: false); break;
+                case "Help": Popup("Help", HelpLines()); break;
+                case "NextMatch" or "PrevMatch":
                     if (_query == null)
                     {
                         Message = "No previous search pattern";
                         break;
                     }
-                    bool forward = (k.Name == "n") != _queryBackward;
+                    bool forward = (action == "NextMatch") != _queryBackward;
                     for (int i = 0; i < n; i++) Search(forward);
                     break;
-                case "<Esc>":
+                case "ClearSearch":
                     if (hadMessage || _query != null) _query = null;
                     break;
-                case "f" or "<Tab>":
+                case "Filter":
                     _filter = Filters[(Array.IndexOf(Filters, _filter) + 1) % Filters.Length];
                     _top = 0;
                     RebuildView();
                     break;
-                case "<S-Tab>":
+                case "PrevFilter":
                     _filter = Filters[(Array.IndexOf(Filters, _filter) + Filters.Length - 1) % Filters.Length];
                     _top = 0;
                     RebuildView();
                     break;
-                case "s":
+                case "Sort":
                     _sort = Sorts[(Array.IndexOf(Sorts, _sort) + 1) % Sorts.Length];
                     RebuildView();
                     Message = $"Sort: {_sort}";
                     break;
-                case "S":
+                case "ReverseSort":
                     _reverse = !_reverse;
                     RebuildView();
                     break;
-                case "i":
+                case "Details":
                     if (_scr.Cols < 90) _infoFull = !_infoFull;
                     else _showInfo = !_showInfo;
                     break;
-                case "c":
+                case "Covers":
                     if (_store == null) Message = _coversWhy.Length > 0 ? _coversWhy : "Covers are unavailable";
                     else
                     {
@@ -757,9 +746,9 @@ public sealed class LibraryView
                         Message = _showCovers ? "Covers on" : "Covers off";
                     }
                     break;
-                case "t": Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals), center: true); break;
-                case "m": ToggleFinished(); break;
-                case "U":
+                case "Tracker": Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals), center: true); break;
+                case "ToggleFinished": ToggleFinished(); break;
+                case "MarkUnread":
                 {
                     var b = Current;
                     if (b == null) break;
@@ -768,7 +757,7 @@ public sealed class LibraryView
                     Message = $"Marked unread: {b.DisplayTitle}";
                     break;
                 }
-                case "r":
+                case "ResetTotal":
                 {
                     var b = Current;
                     if (b == null) break;
@@ -777,7 +766,7 @@ public sealed class LibraryView
                     Message = $"Total: {Fmt.Pct(b.Total).Trim()} → {Fmt.Pct(b.Progress).Trim()}";
                     break;
                 }
-                case "R":
+                case "ResetProgress":
                 {
                     var b = Current;
                     if (b != null && Confirm($"Reset reading progress of '{TextWidth.Fit(b.DisplayTitle, 40, pad: false)}'?"))
@@ -788,8 +777,8 @@ public sealed class LibraryView
                     }
                     break;
                 }
-                case "D": DeleteCurrent(); break;
-                case "u":
+                case "Delete": DeleteCurrent(); break;
+                case "Undo":
                     if (_undo.Count > 0)
                     {
                         var key = _undo.Pop();
@@ -799,24 +788,24 @@ public sealed class LibraryView
                     }
                     else Message = "Already at oldest change";
                     break;
-                case "a":
+                case "AddFolder":
                 {
                     var folder = Ask("Add folder: ", Environment.CurrentDirectory);
                     if (!string.IsNullOrEmpty(folder)) AddFolder(folder);
                     break;
                 }
-                case "<C-r>": Rescan(); break;
-                case ":":
+                case "Rescan": Rescan(); break;
+                case "Command":
                 {
                     var line = Ask(":");
                     if (!string.IsNullOrEmpty(line) && Command(line)) return null;
                     break;
                 }
-                case "<C-l>":
+                case "Redraw":
                     _scr.Invalidate();
                     Reload();
                     break;
-                case "q" or "<C-c>":
+                case "Quit":
                     return null;
             }
         }
@@ -884,6 +873,6 @@ public sealed class LibraryView
         _lib.HideBook(b.Key);
         _undo.Push(b.Key);
         Reload();
-        Message = $"Removed '{TextWidth.Fit(b.DisplayTitle, 40, pad: false)}' from the list (u to undo)";
+        Message = $"Removed '{TextWidth.Fit(b.DisplayTitle, 40, pad: false)}' from the list ({_keys.First("Undo")} to undo)";
     }
 }

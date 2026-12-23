@@ -47,7 +47,7 @@ public sealed class ConfigTests : IDisposable
             Assert.Equal("dark", cfg.Theme.Start);
             Assert.Equal(250, cfg.Theme.Reader[1].Foreground.Value);
             Assert.Equal(3, cfg.Tracker.IdleMinutes);
-            Assert.True(cfg.Keys.Is("ScrollDown", new Key("n")));
+            Assert.True(cfg.ReaderKeys.Is("ScrollDown", new Key("n")));
         }
         Assert.Equal(old, File.ReadAllText(File_("config.old.json")));
     }
@@ -74,6 +74,8 @@ public sealed class ConfigTests : IDisposable
     [InlineData("config.json", """{ "DefaultTextWidth": "wide" }""")]
     [InlineData("theme.json", """{ "Library": { "Accent": "blue-ish" } }""")]
     [InlineData("config.json", "{ broken")]
+    [InlineData("keys.json", """{ "Reader": { "NextMatch": "n", "Help": "<C-?>" } }""")]
+    [InlineData("keys.json", """{ "Prompt": { "Accept": "gg" } }""")]
     [InlineData("keys.json", """{ "Reader": 5 }""")]
     public void A_bad_file_is_named_and_not_overwritten(string file, string text)
     {
@@ -86,12 +88,13 @@ public sealed class ConfigTests : IDisposable
     [Fact]
     public void Old_default_keys_make_room_for_the_resets()
     {
-        File.WriteAllText(File_("keys.json"), """{ "Reader": { "Library": "R", "ScrollDown": "n" }, "Library": { "Rescan": "r", "Down": "e" } }""");
+        File.WriteAllText(File_("keys.json"), """{ "Reader": { "Library": "R", "ScrollDown": "n" }, "Library": { "Rescan": "r", "Down": "e", "Top": "g" } }""");
         var cfg = Config.Load(_dir);
         Assert.Equal("<C-r>", cfg.KeyBindings.Library["Rescan"]);
-        Assert.Equal("e", cfg.KeyBindings.Library["Down"]);
+        Assert.Equal("e <Down> <C-n> <C-e>", cfg.KeyBindings.Library["Down"]);
+        Assert.Equal("gg <Home>", cfg.KeyBindings.Library["Top"]);
         Assert.False(cfg.KeyBindings.Reader.ContainsKey("Library"));
-        Assert.True(cfg.Keys.Is("ResetProgress", new Key("R")) && cfg.Keys.Is("ScrollDown", new Key("n")));
+        Assert.True(cfg.ReaderKeys.Is("ResetProgress", new Key("R")) && cfg.ReaderKeys.Is("ScrollDown", new Key("n")) && cfg.ReaderKeys.Is("ScrollDown", new Key("<Down>")));
 
         // later the user may choose "r" again
         File.WriteAllText(File_("keys.json"), File.ReadAllText(File_("keys.json")).Replace("<C-r>", "r"));
@@ -99,14 +102,50 @@ public sealed class ConfigTests : IDisposable
     }
 
     [Fact]
-    public void Library_keys_can_be_changed()
+    public void Keys_can_be_changed_added_and_switched_off()
     {
-        var map = new LibraryKeymap(new() { ["Down"] = "k", ["Up"] = "j", ["Quit"] = "x <C-q>", ["Open"] = "l" });
-        Assert.Equal("j", map.Translate("k"));
-        Assert.Equal("k", map.Translate("j"));
-        Assert.Equal("q", map.Translate("<C-q>"));
-        Assert.Equal("", map.Translate("q"));
-        Assert.Equal("l", map.Translate("l"));
-        Assert.Equal("<Enter>", map.Translate("<Enter>"));
+        var map = new Keymap(Keymap.Library, new() { ["Down"] = "k <Space>", ["Up"] = "j", ["Quit"] = "x <c-q>", ["Sort"] = "" });
+        Assert.Equal("Down", map.ActionOf(new Key("k")));
+        Assert.Equal("Down", map.ActionOf(new Key(" "))); // the user's key wins over the default of PageDown
+        Assert.Equal("Up", map.ActionOf(new Key("j")));
+        Assert.Equal("Quit", map.ActionOf(new Key("<C-q>")));
+        Assert.Null(map.ActionOf(new Key("q")));
+        Assert.Null(map.ActionOf(new Key("<Down>"))); // not in the user's list
+        Assert.Null(map.ActionOf(new Key("s")));
+        Assert.Equal("Open", map.ActionOf(new Key("<Enter>")));
+        Assert.Equal("PageUp", map.ActionOf(Keymap.Do("PageUp")));
+    }
+
+    [Fact]
+    public void Keys_pressed_one_after_another()
+    {
+        var map = new Keymap(Keymap.Library, new() { ["Top"] = "gg", ["Sort"] = "gs" });
+        Assert.Equal(Key.None, map.Feed(new Key("g")));
+        Assert.Equal("g", map.Pending);
+        Assert.Equal("Top", map.ActionOf(map.Feed(new Key("g"))));
+        map.Feed(new Key("g"));
+        Assert.Equal("Sort", map.ActionOf(map.Feed(new Key("s"))));
+        map.Feed(new Key("g"));
+        Assert.Equal(Key.None, map.Feed(new Key("q"))); // a wrong sequence does nothing
+        Assert.Equal("Quit", map.ActionOf(map.Feed(new Key("q"))));
+        Assert.Equal("gs", map.KeysOf("Sort"));
+    }
+
+    [Fact]
+    public void There_is_always_a_key_to_leave()
+    {
+        Assert.True(new Keymap(Keymap.Reader, new() { ["Quit"] = "" }).Is("Quit", new Key("<C-c>")));
+        Assert.True(new Keymap(Keymap.Library, new() { ["Quit"] = "", ["Down"] = "<C-c>" }).Is("Quit", new Key("<C-c>")));
+        Assert.True(new Keymap(Keymap.Prompt, new() { ["Accept"] = "" }).Is("Accept", new Key("<Enter>")));
+    }
+
+    [Fact]
+    public void Default_keys_do_not_collide()
+    {
+        foreach (var defaults in new[] { Keymap.Reader, Keymap.Library, Keymap.Windows, Keymap.Prompt })
+        {
+            var map = new Keymap(defaults, new());
+            Assert.All(defaults, d => Assert.Equal(d.Default, map.KeysOf(d.Action)));
+        }
     }
 }

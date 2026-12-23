@@ -9,17 +9,20 @@ public sealed class Windows
 {
     readonly Terminal _term;
     readonly Screen _scr;
-    readonly Keymap _km;
+    readonly Keymap _km, _own;
+    readonly Func<Style> _selected;
     readonly Action _background;
 
     /// <summary>Keys that close any window and are handed back to the reader.</summary>
     static readonly string[] WindowActions = ["TableOfContents", "Metadata", "Help"];
 
-    public Windows(Terminal term, Screen scr, Keymap km, Action background)
+    public Windows(Terminal term, Screen scr, Keymap km, Keymap own, Func<Style> selected, Action background)
     {
         _term = term;
         _scr = scr;
         _km = km;
+        _own = own;
+        _selected = selected;
         _background = background;
     }
 
@@ -49,7 +52,7 @@ public sealed class Windows
             string t = TextWidth.Fit(title, cols - 8, pad: false);
             _scr.Put(y0 + 1, x0 + 2, t);
             _scr.Put(y0 + 2, x0 + 2, new string('-', TextWidth.Of(t)));
-            if (allowDelete) _scr.Put(y0 + 3, x0 + 2, "HINT: Press 'd' to delete.");
+            if (allowDelete) _scr.Put(y0 + 3, x0 + 2, $"HINT: Press '{_own.First("Delete")}' to delete.");
             int listTop = y0 + 4 + (allowDelete ? 1 : 0);
             int listRows = Math.Max(1, rows - 5 - listTop + 1);
             if (index < top) top = index;
@@ -60,11 +63,11 @@ public sealed class Windows
                 bool sel = n == index;
                 string text = (sel ? ">>" : "  ") + items[n].Replace('\n', ' ');
                 text = TextWidth.Fit(text, w - 6, pad: false);
-                _scr.Put(listTop + i, x0 + 4, text, sel ? new Style(Attr: Attr.Reverse) : Style.Default);
+                _scr.Put(listTop + i, x0 + 4, text, sel ? _selected() : Style.Default);
             }
             _scr.Flush();
 
-            var k = _term.ReadKey();
+            var k = _km.Feed(_term.ReadKey());
             if (k.IsDigit)
             {
                 count += k.Name;
@@ -80,8 +83,8 @@ public sealed class Windows
             else if (_km.Is("Follow", k)) return new(null, index, null);
             else if (_km.Is("BeginningOfCh", k)) index = 0;
             else if (_km.Is("EndOfCh", k)) index = items.Count - 1;
-            else if (allowDelete && k.Name == "D") return new(null, null, index);
-            else if (allowDelete && k.Name == "d")
+            else if (allowDelete && _own.Is("DeleteNow", k)) return new(null, null, index);
+            else if (allowDelete && _own.Is("Delete", k))
             {
                 if (YesNo($"Delete '{items[index]}'?")) return new(null, null, index);
             }
@@ -92,7 +95,7 @@ public sealed class Windows
     public bool YesNo(string question)
     {
         int index = 0;
-        string[] options = ["(Y)es", "(N)o"];
+        string[] options = [$"Yes ({_own.First("Yes")})", $"No ({_own.First("No")})"];
         while (true)
         {
             _scr.Resize();
@@ -103,11 +106,11 @@ public sealed class Windows
             _scr.Put(3, 4, t);
             _scr.Put(4, 4, new string('-', TextWidth.Of(t)));
             for (int i = 0; i < options.Length; i++)
-                _scr.Put(6 + i, 6, (i == index ? ">>" : "  ") + options[i], i == index ? new Style(Attr: Attr.Reverse) : Style.Default);
+                _scr.Put(6 + i, 6, (i == index ? ">>" : "  ") + options[i], i == index ? _selected() : Style.Default);
             _scr.Flush();
-            var k = _term.ReadKey();
-            if (k.Name is "y" or "Y") return true;
-            if (k.Name is "n" or "N" || _km.Is("Quit", k)) return false;
+            var k = _km.Feed(_term.ReadKey());
+            if (_own.Is("Yes", k)) return true;
+            if (_own.Is("No", k) || _km.Is("Quit", k)) return false;
             if (_km.Is("ScrollDown", k) || _km.Is("PageDown", k)) index = 1;
             else if (_km.Is("ScrollUp", k) || _km.Is("PageUp", k)) index = 0;
             else if (_km.Is("Follow", k)) return index == 0;
@@ -144,7 +147,7 @@ public sealed class Windows
                 _scr.Put(6 + i, 5, TextWidth.Fit(lines[y + i], wi - 6, pad: false));
             _scr.Flush();
 
-            var k = _term.ReadKey();
+            var k = _km.Feed(_term.ReadKey());
             if (_km.Is("Quit", k) || IsAny(k, toggle)) return null;
             if (_km.Is("ScrollUp", k)) y--;
             else if (_km.Is("ScrollDown", k)) y++;

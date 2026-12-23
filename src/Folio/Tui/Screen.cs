@@ -39,6 +39,8 @@ public readonly record struct Style
     public static readonly Style Default = new();
 
     public Style With(Attr a) => this with { Attr = Attr | a };
+    /// <summary>This style with the colours and attributes that <paramref name="top"/> sets.</summary>
+    public Style Over(Style top) => new(top.Fg >= 0 ? top.Fg : Fg, top.Bg >= 0 ? top.Bg : Bg, Attr | top.Attr);
     public Style Fore(int fg) => this with { Fg = fg };
 }
 

@@ -147,6 +147,21 @@ public sealed class ReaderTheme
     public ThemeColor Foreground { get; set; } = ThemeColor.Default;
     public ThemeColor Background { get; set; } = ThemeColor.Default;
     public ThemeColor Heading { get; set; } = ThemeColor.Default;
+    /// <summary>The selected row of a list and the current search result; both "default" = reversed colours.</summary>
+    public ThemeColor SelectionForeground { get; set; } = ThemeColor.Default;
+    public ThemeColor SelectionBackground { get; set; } = ThemeColor.Default;
+    /// <summary>Messages and prompts in the bottom row; both "default" = reversed colours.</summary>
+    public ThemeColor StatusForeground { get; set; } = ThemeColor.Default;
+    public ThemeColor StatusBackground { get; set; } = ThemeColor.Default;
+    /// <summary>Code has its own background, so these colours are readable in every theme.</summary>
+    public ThemeColor CodeForeground { get; set; } = new(252);
+    public ThemeColor CodeBackground { get; set; } = new(237);
+    public ThemeColor CodeComment { get; set; } = new(246);
+    public ThemeColor CodeString { get; set; } = new(114);
+    public ThemeColor CodeKeyword { get; set; } = new(176);
+
+    internal Tui.Style Selection => ThemeConfig.Highlight(SelectionForeground, SelectionBackground);
+    internal Tui.Style Status => ThemeConfig.Highlight(StatusForeground, StatusBackground);
 }
 
 public sealed class LibraryTheme
@@ -160,6 +175,11 @@ public sealed class LibraryTheme
     public ThemeColor Muted { get; set; } = new(8);
     public ThemeColor HeaderForeground { get; set; } = new(0);
     public ThemeColor HeaderBackground { get; set; } = new(6);
+    /// <summary>The selected book; both "default" = reversed colours.</summary>
+    public ThemeColor SelectionForeground { get; set; } = ThemeColor.Default;
+    public ThemeColor SelectionBackground { get; set; } = ThemeColor.Default;
+
+    internal Tui.Style Selection => ThemeConfig.Highlight(SelectionForeground, SelectionBackground);
 }
 
 public sealed class ThemeConfig
@@ -175,6 +195,9 @@ public sealed class ThemeConfig
     public string Start { get; set; } = "default";
     public List<ReaderTheme> Reader { get; set; } = BuiltIn();
     public LibraryTheme Library { get; set; } = new();
+
+    internal static Tui.Style Highlight(ThemeColor fg, ThemeColor bg) =>
+        fg.Value < 0 && bg.Value < 0 ? new(Attr: Tui.Attr.Reverse) : new(fg.Value, bg.Value);
 }
 
 public sealed class TrackerConfig
@@ -193,111 +216,31 @@ public sealed class TrackerConfig
     public double FinishedThreshold { get; set; } = 0.99;
 }
 
+/// <summary>keys.json: every key of the app. An empty text switches an action off.</summary>
 public sealed class KeysConfig
 {
     public Dictionary<string, string> Reader { get; set; } = new();
     public Dictionary<string, string> Library { get; set; } = new();
+    public Dictionary<string, string> Windows { get; set; } = new();
+    public Dictionary<string, string> Prompt { get; set; } = new();
 
     /// <summary>List every action, so that the file shows what can be changed.</summary>
     internal void Complete()
     {
         Reader ??= new();
         Library ??= new();
+        Windows ??= new();
+        Prompt ??= new();
         // files from before ResetTotal have the old default keys, which now reset the progress
         Reader.Remove("Library"); // same as Quit
         if (!Library.ContainsKey("ResetTotal") && Library.GetValueOrDefault("Rescan") == "r") Library.Remove("Rescan");
-        foreach (var (action, def) in Keymap.Defaults) Reader.TryAdd(action, def);
-        foreach (var (action, def) in LibraryKeymap.Defaults) Library.TryAdd(action, def);
+        if (!Reader.ContainsKey("NextMatch")) Keymap.Upgrade(Reader, Keymap.Reader);
+        if (!Library.ContainsKey("ClearSearch")) Keymap.Upgrade(Library, Keymap.Library);
+        Keymap.Complete("Reader", Reader, Keymap.Reader);
+        Keymap.Complete("Library", Library, Keymap.Library);
+        Keymap.Complete("Windows", Windows, Keymap.Windows, sequences: false);
+        Keymap.Complete("Prompt", Prompt, Keymap.Prompt, sequences: false);
     }
-}
-
-/// <summary>Reader key bindings: action → keys. User keys come first, built-ins are added.</summary>
-public sealed class Keymap
-{
-    public static readonly (string Action, string Default)[] Defaults =
-    [
-        ("ScrollUp", "k"), ("ScrollDown", "j"), ("PageUp", "h"), ("PageDown", "l"),
-        ("HalfScreenUp", "<C-u>"), ("HalfScreenDown", "<C-d>"),
-        ("NextChapter", "L"), ("PrevChapter", "H"), ("BeginningOfCh", "g"), ("EndOfCh", "G"),
-        ("Shrink", "-"), ("Enlarge", "+"), ("SetWidth", "="), ("Metadata", "M"), ("DefineWord", "d"),
-        ("TableOfContents", "t"), ("Follow", "f"), ("OpenImage", "o"), ("RegexSearch", "/"),
-        ("ShowHideProgress", "s"), ("MarkPosition", "m"), ("JumpToPosition", "`"), ("AddBookmark", "b"),
-        ("ShowBookmarks", "B"), ("Quit", "q"), ("Help", "?"), ("SwitchColor", "c"), ("TTSToggle", "!"),
-        ("DoubleSpreadToggle", "D"), ("ResetTotal", "r"), ("ResetProgress", "R"),
-    ];
-
-    static readonly Dictionary<string, string[]> Builtin = new()
-    {
-        ["ScrollUp"] = ["<Up>"],
-        ["ScrollDown"] = ["<Down>"],
-        ["PageUp"] = ["<PgUp>", "<Left>"],
-        ["PageDown"] = ["<PgDn>", " ", "<Right>"],
-        ["BeginningOfCh"] = ["<Home>"],
-        ["EndOfCh"] = ["<End>"],
-        ["TableOfContents"] = ["<Tab>"],
-        ["Follow"] = ["<Enter>"],
-        ["Quit"] = ["<C-c>", "<Esc>"],
-        ["Help"] = ["<F1>"],
-    };
-
-    readonly Dictionary<string, HashSet<string>> _keys = new();
-    /// <summary>The user-visible binding per action (for the help window).</summary>
-    public readonly List<(string Action, string Keys)> UserKeys = new();
-
-    public Keymap(Dictionary<string, string> user)
-    {
-        foreach (var (action, def) in Defaults)
-        {
-            var spec = user.TryGetValue(action, out var u) && !string.IsNullOrEmpty(u) ? u : def;
-            var set = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var k in Split(spec)) set.Add(k);
-            if (Builtin.TryGetValue(action, out var b)) foreach (var k in b) set.Add(k);
-            _keys[action] = set;
-            UserKeys.Add((action, spec));
-        }
-    }
-
-    /// <summary>"k", "<C-d>", or several separated by spaces ("j <C-n>").</summary>
-    internal static IEnumerable<string> Split(string spec)
-    {
-        if (spec.Length == 1) { yield return spec; yield break; }
-        foreach (var part in spec.Split(' ', StringSplitOptions.RemoveEmptyEntries)) yield return part;
-    }
-
-    public bool Is(string action, Tui.Key key) => _keys.TryGetValue(action, out var s) && s.Contains(key.Name);
-    public string First(string action) => _keys[action].First();
-}
-
-/// <summary>Library key bindings: the user's keys are translated to the default ones, which the library handles.</summary>
-public sealed class LibraryKeymap
-{
-    public static readonly (string Action, string Default)[] Defaults =
-    [
-        ("Down", "j"), ("Up", "k"), ("Top", "g"), ("Bottom", "G"), ("Open", "l"),
-        ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("Filter", "f"), ("Sort", "s"), ("ReverseSort", "S"),
-        ("Details", "i"), ("Covers", "c"), ("Tracker", "t"),
-        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"), ("Delete", "D"),
-        ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
-    ];
-
-    readonly Dictionary<string, string> _map = new();
-    /// <summary>Bindings that differ from the defaults (for the help window).</summary>
-    public readonly List<(string Action, string Keys)> Changed = new();
-
-    public LibraryKeymap(Dictionary<string, string> user)
-    {
-        foreach (var (action, def) in Defaults)
-            if (user.TryGetValue(action, out var spec) && !string.IsNullOrEmpty(spec) && spec != def)
-            {
-                Changed.Add((action, spec));
-                _map[def] = ""; // the old key is free now
-            }
-        foreach (var (action, spec) in Changed)
-            foreach (var key in Keymap.Split(spec)) _map[key] = Defaults.First(d => d.Action == action).Default;
-    }
-
-    /// <summary>The default key for what the user pressed; "" when it does nothing any more.</summary>
-    public string Translate(string key) => _map.GetValueOrDefault(key, key);
 }
 
 /// <summary>
@@ -314,8 +257,10 @@ public sealed class Config
     public KeysConfig KeyBindings { get; private set; } = new();
     public TrackerConfig Tracker { get; private set; } = new();
 
-    Keymap? _keymap;
-    public Keymap Keys => _keymap ??= new Keymap(KeyBindings.Reader);
+    public Keymap ReaderKeys => new(Keymap.Reader, KeyBindings.Reader);
+    public Keymap LibraryKeys => new(Keymap.Library, KeyBindings.Library);
+    public Keymap WindowKeys => new(Keymap.Windows, KeyBindings.Windows);
+    public Keymap PromptKeys => new(Keymap.Prompt, KeyBindings.Prompt);
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -354,7 +299,12 @@ public sealed class Config
             t.Reader?.RemoveAll(x => x == null);
             if (t.Reader is not { Count: > 0 }) t.Reader = ThemeConfig.BuiltIn();
         });
-        cfg.KeyBindings = Sync(Path.Combine(root, Files[3]), cfg.KeyBindings, fix: k => k.Complete());
+        var keys = Path.Combine(root, Files[3]);
+        cfg.KeyBindings = Sync(keys, cfg.KeyBindings, fix: k =>
+        {
+            try { k.Complete(); }
+            catch (InvalidDataException e) { throw new InvalidDataException($"{keys}: {e.Message}"); }
+        });
         cfg.Tracker = Sync(Path.Combine(root, Files[4]), cfg.Tracker);
         return cfg;
     }

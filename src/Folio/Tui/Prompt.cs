@@ -1,3 +1,4 @@
+using Folio.Data;
 using Folio.Text;
 
 namespace Folio.Tui;
@@ -5,11 +6,11 @@ namespace Folio.Tui;
 public static class Prompt
 {
     /// <summary>
-    /// One-line editor on the bottom row. Returns the text on Enter, null on Esc / Ctrl-C
-    /// (or Backspace on an empty line when <paramref name="backspaceCancels"/>).
+    /// One-line editor on the bottom row. Returns the text on Accept, null on Cancel
+    /// (or DeleteChar on an empty line when <paramref name="backspaceCancels"/>).
     /// <paramref name="redraw"/> paints the screen behind the prompt (called on every change).
     /// </summary>
-    public static string? Read(Terminal term, Screen scr, string prefix, Action redraw, string initial = "",
+    public static string? Read(Terminal term, Screen scr, Keymap keys, string prefix, Action redraw, string initial = "",
         Action<string>? onChange = null, Style prefixStyle = default, Style textStyle = default, bool backspaceCancels = true)
     {
         var text = initial;
@@ -40,9 +41,10 @@ public static class Prompt
                 scr.Resize();
                 continue;
             }
-            if (k.Name == "<Enter>") return text;
-            if (k.Name is "<Esc>" or "<C-c>") return null;
-            if (k.Name == "<BS>")
+            var action = keys.ActionOf(k);
+            if (action == "Accept") return text;
+            if (action == "Cancel") return null;
+            if (action == "DeleteChar")
             {
                 if (text.Length == 0)
                 {
@@ -51,8 +53,8 @@ public static class Prompt
                 }
                 text = text[..^(text.Length >= 2 && char.IsLowSurrogate(text[^1]) ? 2 : 1)];
             }
-            else if (k.Name == "<C-u>") text = "";
-            else if (k.Name == "<C-w>")
+            else if (action == "DeleteAll") text = "";
+            else if (action == "DeleteWord")
             {
                 text = text.TrimEnd();
                 int sp = text.LastIndexOf(' ');

@@ -199,6 +199,16 @@ A color is `"default"` (from the terminal), a number from 0 to 255 (xterm palett
 `Reader` is a list of themes, and `c` cycles through them. You can change them and add new ones.
 `Start` is the name of the theme to start with. `Library` has the colors of the library.
 
+| Reader color | |
+| --- | --- |
+| `Foreground`, `Background`, `Heading` | the text |
+| `SelectionForeground` / `SelectionBackground` | the selected row of a list, the current search result |
+| `StatusForeground` / `StatusBackground` | messages and prompts in the bottom row |
+| `CodeForeground`, `CodeBackground`, `CodeComment`, `CodeString`, `CodeKeyword` | code |
+
+`Library` also has `SelectionForeground` / `SelectionBackground`. If both colors of a selection or a status are
+`"default"`, folio reverses the colors of the text.
+
 ```json
 {
   "Start": "sepia",
@@ -211,10 +221,31 @@ A color is `"default"` (from the terminal), a number from 0 to 255 (xterm palett
 
 ### `keys.json`: key bindings
 
-`Reader` has the same actions as `Keymap` in epy, and `Library` has the actions of the library.
-A key is a character (`"j"`) or a name (`"<C-d>"`, `"<PgDn>"`). Separate several keys with a space
-(`"j <C-n>"`). The built-in keys (arrows, PgUp/PgDn, Home/End, Enter, Esc) always work.
-`Top` and `Remove` in the library are pressed twice, like `gg` and `dd`.
+The file lists every action of folio with all its keys. To add a key, write it after the others, separated by a space:
+
+```json
+{
+  "Reader": { "ScrollDown": "j <Down> <C-n>", "BeginningOfCh": "gg <Home>" },
+  "Library": { "Sort": "s gs" }
+}
+```
+
+| Section | Where |
+| --- | --- |
+| `Reader` | an open book; the names are the same as in `Keymap` in epy |
+| `Library` | the list of books |
+| `Windows` | delete in the bookmarks, and yes / no in questions |
+| `Prompt` | the line where you type a search or a name |
+
+* A key is a character (`j`), a name (`<Space>`, `<Enter>`, `<Esc>`, `<Tab>`, `<S-Tab>`, `<BS>`, `<Del>`, `<Ins>`, `<Up>`,
+  `<Down>`, `<Left>`, `<Right>`, `<PgUp>`, `<PgDn>`, `<Home>`, `<End>`, `<F1>` to `<F12>`) or Ctrl with a letter (`<C-d>`).
+* `gg` is two keys, one after the other. This works in `Reader` and `Library`.
+* Your key wins if it is also a default key of another action. `""` switches an action off.
+* A binding cannot start with a digit, because digits are counts (`5j`).
+* You can always leave: without a key, `Quit` and `Cancel` use `<C-c>`, and `Accept` uses `<Enter>`.
+* If a key name is wrong, folio names it and stops.
+
+A file from an older version gets the missing actions and keys at the next start. Your own keys stay.
 
 ### `tracker.json`: goals and time tracking
 

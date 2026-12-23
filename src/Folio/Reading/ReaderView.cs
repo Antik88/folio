@@ -976,6 +976,7 @@ public sealed class ReaderView
         var line = _lines[idx];
         string text = line.Text;
         bool drawn = line.ImageCells.Rows > 0 && _images!.DrawRow(_scr, y, x + (_width - line.ImageCells.Cols) / 2, line);
+        if (line.Code) _scr.Fill(y, x, _width, CodeStyle);
         if (text.Length == 0) return;
 
         // search hits on this line: (start, end, current)
@@ -1009,6 +1010,10 @@ public sealed class ReaderView
             _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
     }
 
+    // code has its own background, so these colours are readable in every theme
+    static readonly Style CodeStyle = new(252, 237);
+    const int CommentColor = 246, StringColor = 114, KeywordColor = 176;
+
     Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
     {
         var ts = line.StyleAt(i);
@@ -1019,6 +1024,9 @@ public sealed class ReaderView
         if (hits != null)
             foreach (var (s, e, cur) in hits)
                 if (i >= s && i < e) a |= cur ? Attr.Reverse : Attr.Underline;
+        if (line.Code || (ts & TextStyle.Code) != 0)
+            return new Style((ts & TextStyle.Comment) != 0 ? CommentColor : (ts & TextStyle.String) != 0 ? StringColor
+                : (ts & TextStyle.Keyword) != 0 ? KeywordColor : CodeStyle.Fg, CodeStyle.Bg, a);
         return new Style(line.Kind == LineKind.Heading ? _themes.Reader[_theme].Heading.Value : -1, Attr: a);
     }
 }

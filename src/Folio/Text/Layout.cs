@@ -13,6 +13,7 @@ public sealed class Line
     public readonly LineKind Kind;
     public string? ImageSrc;
     public (int Cols, int Rows) ImageCells; // (0, 0): only the placeholder text
+    public bool Code; // a line of a code block
     public int ImageRow; // which row of the image this line is
     public int MarkerLetters; // letters of a list marker: not book text, so not progress
     public int Chapter; // chapter it came from (matters when chapters are joined)
@@ -101,7 +102,7 @@ public sealed class Layout
                     string ind = "   ";
                     foreach (var raw in SplitLines(b.Text, b.Styles))
                         foreach (var (text, styles) in HardWrap(raw.text, raw.styles, Math.Max(10, width - ind.Length)))
-                            Add(new Line(ind + text, Shift(styles, ind.Length, text.Length), LineKind.Text));
+                            Add(new Line(ind + text, Shift(styles, ind.Length, text.Length), LineKind.Text) { Code = true });
                     break;
                 }
                 default:

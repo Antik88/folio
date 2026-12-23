@@ -9,6 +9,10 @@ public enum TextStyle : byte
     Bold = 1,
     Italic = 2,
     Underline = 4,
+    Code = 8, // inline code
+    Comment = 16, // these three: inside code blocks
+    String = 32,
+    Keyword = 64,
 }
 
 public enum BlockKind
@@ -135,7 +139,7 @@ public sealed class DocumentBuilder
         }
         else
         {
-            s = s.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\t', ' ');
+            s = s.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\t", "    ");
             if (_text.Length == 0) s = s.TrimStart('\n');
             if (s.Length == 0) return;
         }
@@ -163,6 +167,12 @@ public sealed class DocumentBuilder
         for (int i = 0; i < replacement.Length; i++) _styles.Add(style);
     }
 
+    /// <summary>Start a new line inside preformatted text, unless there is one already.</summary>
+    public void NewLine()
+    {
+        if (_text.Length > 0 && _text[^1] != '\n') Text("\n");
+    }
+
     /// <summary>End the current paragraph, if any, without touching the spacing after earlier ones.</summary>
     public void Flush()
     {
@@ -184,6 +194,7 @@ public sealed class DocumentBuilder
                 Marker = _kind == BlockKind.Bullet ? Marker : null,
                 Styles = _anyStyle ? _styles.GetRange(0, text.Length).ToArray() : null,
             };
+            if (_kind == BlockKind.Pre) block.Styles = CodeStyles.Add(text, block.Styles);
             AddBlock(block);
         }
         else if (!gapAfter && _doc.Blocks.Count > 0)

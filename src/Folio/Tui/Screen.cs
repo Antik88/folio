@@ -52,6 +52,7 @@ public sealed class Screen
     {
         public string Ch; // "" = right half of a wide character
         public Style St;
+        public (Picture Img, int Row, int Col)? Pic; // drawn over this cell
 
         public bool Same(in Cell o) => Ch == o.Ch && St == o.St;
     }
@@ -145,6 +146,7 @@ public sealed class Screen
             _back[i + 1].Ch = " ";
         _back[i].Ch = ch;
         _back[i].St = st;
+        _back[i].Pic = null;
     }
 
     public void Fill(int y, int x, int width, Style style, char ch = ' ')
@@ -160,6 +162,50 @@ public sealed class Screen
         if (y < 0 || y >= Rows) return;
         for (int i = Math.Max(0, x); i < Math.Min(Cols, x + width); i++)
             _back[y * Cols + i].St = f(_back[y * Cols + i].St);
+    }
+
+    /// <summary>One row of a picture. What is written over it later covers it.</summary>
+    public void PutPicture(int y, int x, Picture img, int row)
+    {
+        for (int i = 0; i < img.Cols; i++)
+        {
+            if (y < 0 || y >= Rows || x + i < 0 || x + i >= Cols) continue;
+            // Not a space: the Windows console does not send a cell that it thinks is unchanged,
+            // so a space written here later would not remove the picture.
+            PutPixel(y, x + i, "▀", img.Color, img.Color);
+            _back[y * Cols + x + i].Pic = (img, row, i);
+        }
+    }
+
+    /// <summary>Send the visible parts of the pictures that changed.</summary>
+    void AppendPictures(StringBuilder sb)
+    {
+        bool any = false;
+        for (int i = 0; i < _back.Length; i++)
+        {
+            if (_back[i].Pic is not { } p) continue;
+            int start = i;
+            bool changed = false;
+            for (int end = (i / Cols + 1) * Cols; i < end && _back[i].Pic == (p.Img, p.Row, p.Col + i - start); i++)
+                changed |= _full || _front[i].Pic != _back[i].Pic;
+            if (changed)
+            {
+                // The Windows console passes a picture on at once, to the place where the last text it sent ended:
+                // send the text first (with an empty command), then write the cell to the left again.
+                if (!any) sb.Append("\x1b]1337;\a");
+                any = true;
+                int x = start % Cols, left = Math.Max(0, x - 1);
+                sb.Append("\x1b[").Append(start / Cols + 1).Append(';').Append(left + 1).Append('H');
+                if (x > 0)
+                {
+                    AppendSgr(sb, _back[start - 1].St);
+                    sb.Append(_back[start - 1].Ch);
+                }
+                sb.Append(p.Img.Code(p.Row, p.Col, i - start));
+            }
+            i--;
+        }
+        if (any) sb.Append("\x1b[0m");
     }
 
     /// <summary>A 24-bit coloured cell, e.g. a half-block pixel pair.</summary>
@@ -182,7 +228,10 @@ public sealed class Screen
         Put(y + h - 1, x, "└" + new string('─', w - 2) + "┘", style);
     }
 
-    public void Flush()
+    public void Flush() => _term.Write(Frame());
+
+    /// <summary>The escape codes that bring the terminal up to date.</summary>
+    public string Frame()
     {
         var sb = new StringBuilder(_full ? Rows * Cols * 2 : 256);
         sb.Append("\x1b[?25l");
@@ -213,6 +262,7 @@ public sealed class Screen
                     cur = c.St;
                 }
                 sb.Append(c.Ch);
+                _front[i].Pic = null; // the text replaced it
                 cy = y;
                 cx = x + (wide ? 2 : 1);
                 if (wide && x + 1 < Cols)
@@ -223,11 +273,12 @@ public sealed class Screen
             }
         }
         sb.Append("\x1b[0m");
+        AppendPictures(sb);
         if (Cursor is { } p)
             sb.Append("\x1b[").Append(p.y + 1).Append(';').Append(p.x + 1).Append("H\x1b[?25h");
         Array.Copy(_back, _front, _back.Length);
         _full = false;
-        _term.Write(sb.ToString());
+        return sb.ToString();
     }
 
     void AppendSgr(StringBuilder sb, Style s)

@@ -77,6 +77,15 @@ public sealed class Terminal : IDisposable
         _out.Flush();
     }
 
+    public bool KeyWaiting
+    {
+        get
+        {
+            try { return Console.KeyAvailable; }
+            catch (InvalidOperationException) { return false; } // input is not a console
+        }
+    }
+
     /// <summary>
     /// Wait for a key. Returns <see cref="Key.Resize"/> when the window size changes,
     /// <see cref="Key.Wake"/> when <paramref name="wake"/> says so and

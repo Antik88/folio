@@ -5,7 +5,7 @@ using System.Text;
 using Folio.Formats;
 using Folio.Text;
 using Folio.Tui;
-using StbImageSharp;
+using SkiaSharp;
 
 namespace Folio.Browser;
 
@@ -28,25 +28,36 @@ public sealed class RgbImage
         return Style.Rgb(Data[i], Data[i + 1], Data[i + 2]);
     }
 
+    /// <summary>The size without decoding, or null when this is not a picture we can read.</summary>
+    public static (int W, int H)? SizeOf(byte[] bytes)
+    {
+        using var codec = SKCodec.Create(new MemoryStream(bytes));
+        return codec == null ? null : (codec.Info.Width, codec.Info.Height);
+    }
+
     public static RgbImage? Decode(byte[] bytes)
     {
         try
         {
-            var img = ImageResult.FromMemory(bytes, ColorComponents.RedGreenBlueAlpha);
-            var rgb = new byte[img.Width * img.Height * 3];
-            for (int i = 0, j = 0; i < img.Data.Length; i += 4, j += 3)
+            using var codec = SKCodec.Create(new MemoryStream(bytes));
+            if (codec == null) return null; // unsupported (e.g. SVG)
+            var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+            // a file that is cut off still shows its first part
+            if (codec.GetPixels(info, out var data) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
+            var rgb = new byte[info.Width * info.Height * 3];
+            for (int i = 0, j = 0; i < data.Length; i += 4, j += 3)
             {
                 // flatten transparency onto white, like a page
-                int a = img.Data[i + 3];
-                rgb[j] = (byte)((img.Data[i] * a + 255 * (255 - a)) / 255);
-                rgb[j + 1] = (byte)((img.Data[i + 1] * a + 255 * (255 - a)) / 255);
-                rgb[j + 2] = (byte)((img.Data[i + 2] * a + 255 * (255 - a)) / 255);
+                int a = data[i + 3];
+                rgb[j] = (byte)((data[i] * a + 255 * (255 - a)) / 255);
+                rgb[j + 1] = (byte)((data[i + 1] * a + 255 * (255 - a)) / 255);
+                rgb[j + 2] = (byte)((data[i + 2] * a + 255 * (255 - a)) / 255);
             }
-            return new RgbImage(img.Width, img.Height, rgb);
+            return new RgbImage(info.Width, info.Height, rgb);
         }
         catch (Exception)
         {
-            return null; // unsupported (e.g. WebP, SVG) or broken
+            return null;
         }
     }
 

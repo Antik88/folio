@@ -21,7 +21,15 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
-    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
+
+  <!-- the image library brings 120 MB of debug symbols and rare Linux platforms -->
+  <Target Name="TrimNativeAssets" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(FullPath)', 'libSkiaSharp\.pdb$|(bionic|riscv64|loongarch64|musl-arm|linux-arm)[^\\/]*[\\/]native[\\/]libSkiaSharp')) And !$([System.Text.RegularExpressions.Regex]::IsMatch('%(FullPath)', 'linux-(musl-)?arm64'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>

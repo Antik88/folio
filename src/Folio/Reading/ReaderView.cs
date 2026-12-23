@@ -315,7 +315,7 @@ public sealed class ReaderView
             {
                 AutoSave();
                 if (_images?.Take() == true) Relayout();
-                Render();
+                Render(flush: !_term.KeyWaiting); // pictures take longer to send than a held key takes to repeat
                 if (_speaking)
                 {
                     k = Speak();

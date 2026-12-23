@@ -2,7 +2,6 @@ using Folio.Browser;
 using Folio.Formats;
 using Folio.Text;
 using Folio.Tui;
-using StbImageSharp;
 
 namespace Folio.Reading;
 
@@ -13,8 +12,10 @@ namespace Folio.Reading;
 public sealed class InlineImages : IDisposable
 {
     const int MaxPixels = 50_000_000; // a larger one needs too much memory to decode
-    const int Thumb = 320;            // decoded images are kept at this size, enough for a wide terminal
-    const int Keep = 200;             // decoded images in memory
+    // decoded images are kept at this size, enough for a wide terminal, and only this many
+    static readonly int Thumb = Picture.Supported ? 1200 : 320, Keep = Picture.Supported ? 40 : 200;
+    // ponytail: a usual cell size in pixels; the Windows console does not tell the real one
+    static readonly (int W, int H) Cell = Picture.Supported ? (10, 21) : (1, 2);
     const int Workers = 4;            // one slow download does not hold up the others
     const int FirstWaitMs = 200, LayoutEveryMs = 500;
 
@@ -24,6 +25,7 @@ public sealed class InlineImages : IDisposable
     readonly Dictionary<(int Chapter, string Src), (int W, int H)> _sizes = new(); // (0, 0): not known yet, or not a picture we can show
     readonly Dictionary<(int, string), RgbImage> _images = new();
     readonly Dictionary<(int, string), RgbImage> _scaled = new(); // as drawn; UI thread only
+    readonly Dictionary<(int, string), Picture> _pictures = new(); // the same for real pixels
     readonly LinkedList<((int Chapter, string Src) Key, bool Sizing)> _queue = new();
     readonly HashSet<(int, string)> _decoding = new();
     int _workers, _sizing;
@@ -36,19 +38,20 @@ public sealed class InlineImages : IDisposable
         _web = Ebooks.IsUrl(book.Path);
     }
 
-    /// <summary>Largest size in cells (a cell is 1 x 2 pixels) that keeps the aspect ratio and does not enlarge the image.</summary>
-    public static (int Cols, int Rows) Fit(int w, int h, int maxCols, int maxRows)
+    /// <summary>Largest size in cells that keeps the aspect ratio and does not enlarge the image.</summary>
+    public static (int Cols, int Rows) Fit(int w, int h, int maxCols, int maxRows, int cellW = 1, int cellH = 2)
     {
         if (w <= 0 || h <= 0) return default;
-        double scale = Math.Min(1, Math.Min((double)maxCols / w, maxRows * 2.0 / h));
-        return (Math.Max(1, (int)Math.Round(w * scale)), Math.Max(1, (int)Math.Round(h * scale / 2)));
+        double scale = Math.Min(1, Math.Min((double)maxCols * cellW / w, (double)maxRows * cellH / h));
+        return (Math.Max(1, (int)Math.Round(w * scale / cellW)), Math.Max(1, (int)Math.Round(h * scale / cellH)));
     }
 
-    /// <summary>Size in cells, or (0, 0) when there is only a placeholder to show.</summary>
+    /// <summary>Size in cells with the frame, or (0, 0) when there is only a placeholder to show.</summary>
     public (int Cols, int Rows) Cells(int chapter, string src, int maxCols, int maxRows)
     {
         lock (_lock)
-            return _sizes.TryGetValue((chapter, src), out var s) ? Fit(s.W, s.H, maxCols, maxRows) : default;
+            return _sizes.TryGetValue((chapter, src), out var s) && s.W > 0 && Fit(s.W, s.H, maxCols - 2, maxRows - 2, Cell.W, Cell.H) is var (c, r)
+                ? (c + 2, r + 2) : default;
     }
 
     /// <summary>Find the image sizes of these chapters. Waits a moment for new ones: those of a local book are mostly ready by then.</summary>
@@ -95,12 +98,19 @@ public sealed class InlineImages : IDisposable
         }
     }
 
-    /// <summary>Draw one row of an image; false while it is not decoded yet.</summary>
+    static readonly Style FrameStyle = new(Attr: Attr.Dim);
+
+    /// <summary>Draw one row of an image with its frame; false while it is not decoded yet.</summary>
     public bool DrawRow(Screen scr, int y, int x, Line line)
     {
         var key = (line.Chapter, line.ImageSrc!);
-        var (w, h) = (line.ImageCells.Cols, line.ImageCells.Rows * 2);
-        if (!_scaled.TryGetValue(key, out var img) || img.Width != w || img.Height != h)
+        var (w, rows, row) = (line.ImageCells.Cols - 2, line.ImageCells.Rows - 2, line.ImageRow - 1); // inside the frame
+        RgbImage? img = null;
+        Picture? pic = null;
+        bool ready = Picture.Supported
+            ? _pictures.TryGetValue(key, out pic) && pic.Cols == w && pic.Rows == rows
+            : _scaled.TryGetValue(key, out img) && img.Width == w && img.Height == rows * 2;
+        if (!ready)
         {
             RgbImage? full;
             lock (_lock)
@@ -113,11 +123,27 @@ public sealed class InlineImages : IDisposable
                     }
                     return false;
                 }
-            if (_scaled.Count >= Keep) _scaled.Clear();
-            _scaled[key] = img = full.Resize(w, h);
+            if (Picture.Supported)
+            {
+                if (_pictures.Count >= Keep) _pictures.Clear();
+                _pictures[key] = pic = new Picture(full, w, rows);
+            }
+            else
+            {
+                if (_scaled.Count >= Keep) _scaled.Clear();
+                _scaled[key] = img = full.Resize(w, rows * 2);
+            }
         }
-        for (int i = 0; i < w; i++)
-            scr.PutPixel(y, x + i, "▀", img.Pixel(i, 2 * line.ImageRow), img.Pixel(i, 2 * line.ImageRow + 1));
+        if (row < 0 || row == rows)
+        {
+            scr.Put(y, x, (row < 0 ? "┌" : "└") + new string('─', w) + (row < 0 ? "┐" : "┘"), FrameStyle);
+            return true;
+        }
+        scr.Put(y, x, "│", FrameStyle);
+        scr.Put(y, x + w + 1, "│", FrameStyle);
+        if (pic != null) scr.PutPicture(y, x + 1, pic, row);
+        else
+            for (int i = 0; i < w; i++) scr.PutPixel(y, x + 1 + i, "▀", img!.Pixel(i, 2 * row), img.Pixel(i, 2 * row + 1));
         return true;
     }
 
@@ -168,8 +194,7 @@ public sealed class InlineImages : IDisposable
         try
         {
             if (_book.GetImage(chapter, src) is not { } file) return default;
-            if (ImageInfo.FromStream(new MemoryStream(file.Data)) is not { } info || (long)info.Width * info.Height > MaxPixels) return default;
-            var size = (info.Width, info.Height);
+            if (RgbImage.SizeOf(file.Data) is not { } size || (long)size.W * size.H > MaxPixels) return default;
             if (!decode) return (size, null);
             lock (_decodeLock) // one at a time: a large image takes hundreds of MB
                 return RgbImage.Decode(file.Data)?.Thumbnail(Thumb, Thumb) is { } img ? (size, img) : default;

@@ -48,8 +48,39 @@ public class ImageTests
         Assert.True(SpinWait.SpinUntil(() => images.Cells(0, "ok.bmp", 80, 40) != default, 5000));
         // the size queue is empty once every image was tried
         Assert.True(SpinWait.SpinUntil(() => FakeBook.Asked.Count == 6, 5000));
-        Assert.Equal((8, 2), images.Cells(0, "ok.bmp", 80, 40));
+        Assert.Equal((10, 4), images.Cells(0, "ok.bmp", 80, 40));
         foreach (var src in FakeBook.Asked.Where(s => s != "ok.bmp")) Assert.Equal((0, 0), images.Cells(0, src, 80, 40));
+    }
+
+    [Fact]
+    public void Webp_is_decoded()
+    {
+        var webp = Convert.FromBase64String("UklGRhwAAABXRUJQVlA4TA8AAAAvA0AAAAcQ/Y/+ByKi/wEA");
+        Assert.Equal((4, 2), Browser.RgbImage.SizeOf(webp));
+        var img = Browser.RgbImage.Decode(webp)!;
+        Assert.Equal((4, 2, Tui.Style.Rgb(255, 0, 0)), (img.Width, img.Height, img.Pixel(3, 1)));
+    }
+
+    [Fact]
+    public void Text_over_a_picture_cuts_it_and_moving_it_sends_it_again()
+    {
+        var scr = new Tui.Screen(new Tui.Terminal());
+        var pic = new Tui.Picture(new Browser.RgbImage(4, 2, new byte[4 * 2 * 3]), 10, 2);
+        string Draw(int y, string over = "")
+        {
+            scr.Clear();
+            for (int r = 0; r < 2; r++) scr.PutPicture(y + r, 3, pic, r);
+            scr.Put(y, 6, over);
+            return scr.Frame();
+        }
+        Assert.Contains($"\x1b[2;3H\x1b[0m {pic.Code(0, 0, 10)}", Draw(1));
+        Assert.DoesNotContain("1337", Draw(1)); // nothing changed
+        Assert.DoesNotContain("1337", Draw(1, "ab")); // the rest of the picture stays
+        scr.Invalidate();
+        var cut = Draw(1, "ab");
+        Assert.Contains($"\x1b[2;3H\x1b[0m {pic.Code(0, 0, 3)}", cut);
+        Assert.Contains($"\x1b[2;8H\x1b[0mb{pic.Code(0, 5, 5)}", cut);
+        Assert.Contains($"\x1b[3;3H\x1b[0m {pic.Code(0, 0, 10)}", Draw(2));
     }
 
     sealed class FakeBook : IEbook

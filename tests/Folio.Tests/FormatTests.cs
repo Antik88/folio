@@ -51,7 +51,12 @@ public sealed class FormatTests : IDisposable
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         const string text = "Ў гэтым іншым свеце";
         using var server = new HttpListener();
-        int port = Random.Shared.Next(20000, 60000);
+        int port;
+        using (var free = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0)) // the OS picks a free port
+        {
+            free.Start();
+            port = ((IPEndPoint)free.LocalEndpoint).Port;
+        }
         server.Prefixes.Add($"http://localhost:{port}/");
         server.Start();
         var reply = Task.Run(async () =>

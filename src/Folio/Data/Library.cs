@@ -430,13 +430,30 @@ public sealed class Library : IDisposable
         return r;
     }
 
-    public Dictionary<DateOnly, double> DailySeconds(int days)
+    /// <summary>Every recorded session as CSV; returns how many there are. Never overwrites a file.</summary>
+    public int ExportSessions(string file)
+    {
+        static string Q(string? s) => s != null && s.AsSpan().IndexOfAny("\",\r\n") >= 0 ? $"\"{s.Replace("\"", "\"\"")}\"" : s ?? "";
+        int n = 0;
+        // the BOM makes Excel read Cyrillic titles and umlauts correctly
+        using var w = new StreamWriter(new FileStream(System.IO.Path.GetFullPath(ExpandHome(file)), FileMode.CreateNew), new System.Text.UTF8Encoding(true));
+        w.WriteLine("started,seconds,progress_start,progress_end,title,author,path");
+        using var cmd = Cmd("""
+            SELECT s.started, s.seconds, s.progress_start, s.progress_end, b.title, b.author, COALESCE(b.path, s.key)
+            FROM sessions s LEFT JOIN books b ON b.key=s.key ORDER BY s.started
+            """);
+        using var rd = cmd.ExecuteReader();
+        for (; rd.Read(); n++)
+            w.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{rd.GetString(0)},{rd.GetDouble(1):0},{Dbl(rd.GetValue(2)):0.####},{Dbl(rd.GetValue(3)):0.####},{Q(Str(rd.GetValue(4)))},{Q(Str(rd.GetValue(5)))},{Q(rd.GetString(6))}"));
+        return n;
+    }
+
+    /// <summary>Reading time per day, for all recorded days. A session counts for the day it started.</summary>
+    public Dictionary<DateOnly, double> DailySeconds()
     {
         var r = new Dictionary<DateOnly, double>();
-        using var cmd = Cmd("""
-            SELECT date(started) d, SUM(seconds) FROM sessions
-            WHERE date(started) >= date('now','localtime',$off) GROUP BY d
-            """, ("$off", $"-{days - 1} days"));
+        using var cmd = Cmd("SELECT date(started) d, SUM(seconds) FROM sessions WHERE d IS NOT NULL GROUP BY d");
         using var rd = cmd.ExecuteReader();
         while (rd.Read())
             if (DateOnly.TryParse(rd.GetString(0), CultureInfo.InvariantCulture, out var d)) r[d] = rd.GetDouble(1);

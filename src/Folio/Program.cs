@@ -24,6 +24,8 @@ public static class Program
           folio --folders       list watched folders
           folio -r, --history   print the reading history
           folio -d, --dump X    print the text of a book (X: path, number or pattern)
+          folio --tracker       print the reading tracker (goal, streak, calendar, totals)
+          folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
           folio -v, --version
@@ -83,6 +85,14 @@ public static class Program
                     return 0;
                 case "--config":
                     foreach (var f in Config.Files) Console.WriteLine(Path.Combine(AppPaths.Root, f));
+                    return 0;
+                case "--tracker":
+                    foreach (var line in TrackerView.Lines(lib, lib.Books(), cfg.Tracker)) Console.WriteLine(line);
+                    return 0;
+                case "--export":
+                    if (args.Length != 2) return Fail("usage: folio --export FILE");
+                    try { Console.WriteLine($"Exported {lib.ExportSessions(args[1])} session(s) to {args[1]}"); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return Fail(e.Message); }
                     return 0;
                 case "-r" or "--history":
                     PrintHistory(lib);

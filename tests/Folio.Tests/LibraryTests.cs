@@ -107,6 +107,18 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Sessions_are_exported_as_csv()
+    {
+        var path = Book("x.epub");
+        _lib.UpsertBook(path, "Вецер, \"ў\" полі", "Müller");
+        _lib.RecordSession(Library.PathKey(path), new DateTime(2026, 12, 1, 10, 0, 0), 90, null, 0.25);
+        var csv = Path.Combine(_dir, "s.csv");
+        Assert.Equal(1, _lib.ExportSessions(csv));
+        Assert.StartsWith("2026-12-01 10:00:00,90,,0.25,\"Вецер, \"\"ў\"\" полі\",Müller,", File.ReadAllLines(csv)[1]);
+        Assert.Throws<IOException>(() => _lib.ExportSessions(csv));
+    }
+
+    [Fact]
     public void Bookmarks_are_unique_per_name()
     {
         var path = Book("c.epub");

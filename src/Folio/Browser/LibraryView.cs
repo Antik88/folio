@@ -82,7 +82,7 @@ public sealed class LibraryView
            s / S             cycle sort / reverse sort order
            i                 toggle the details panel
            c                 toggle book covers in the details panel
-           t                 reading stats (last 14 days)
+           t                 reading tracker (goal, streak, calendar, totals)
 
          Tracking
            m                 toggle finished
@@ -97,10 +97,11 @@ public sealed class LibraryView
            :                 commands: :q  :add DIR  :rmdir DIR  :folders
                              :rescan  :sort NAME  :filter NAME  :N (go to book N)
                              :import (bring over epy's progress again)
+                             :export FILE (all reading sessions as CSV)
            q  ZZ             quit
 
          Keys follow the physical keyboard, so they work with a Russian or Belarusian layout too.
-         Colours, keys, time tracking: theme.json, keys.json, tracker.json, config.json (folio --config).
+         Colours, keys, goals: theme.json, keys.json, tracker.json, config.json (folio --config).
         """;
 
     readonly Terminal _term;
@@ -108,7 +109,9 @@ public sealed class LibraryView
     readonly Lib _lib;
     readonly Settings _set;
     readonly LibraryTheme _theme;
+    readonly TrackerConfig _goals;
     readonly LibraryKeymap _keys;
+    Tracker _tracker = null!;
     List<Book> _books = new();
     List<Book> _view = new();
     string _filter = "all", _sort = "recent";
@@ -139,6 +142,7 @@ public sealed class LibraryView
         _lib = lib;
         var set = _set = cfg.Setting;
         _theme = cfg.Theme.Library;
+        _goals = cfg.Tracker;
         _keys = new LibraryKeymap(cfg.KeyBindings.Library);
         if (Filters.Contains(set.LibraryFilter)) _filter = set.LibraryFilter;
         if (Sorts.Contains(set.LibrarySort)) _sort = set.LibrarySort;
@@ -163,6 +167,7 @@ public sealed class LibraryView
     {
         var keep = selectKey ?? Current?.Key;
         _books = _lib.Books();
+        _tracker = TrackerView.Load(_lib, _goals);
         RebuildView(keep);
     }
 
@@ -252,7 +257,7 @@ public sealed class LibraryView
         int reading = _books.Count(b => b.Status == Status.Reading);
         int done = _books.Count(b => b.Status == Status.Finished);
         double total = _books.Sum(b => b.TimeSpent);
-        string left = $" folio  {_books.Count} books · {reading} reading · {done} finished · {Fmt.Dur(total)} read";
+        string left = $" folio  {_books.Count} books · {reading} reading · {done} finished · {Fmt.Dur(total)} read · today {TrackerView.Today(_tracker)}{(_tracker.Streak is > 0 and var st ? $" · streak {st}d" : "")}";
         string right = $"{_filter} · {_sort}{(_reverse ? " ↑" : "")} ";
         Put(0, 0, TextWidth.Fit(left, cols - TextWidth.Of(right)) + right, Header);
 
@@ -453,42 +458,6 @@ public sealed class LibraryView
         }
     }
 
-    List<string> StatsLines()
-    {
-        const int days = 14;
-        var data = _lib.DailySeconds(days);
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        var series = Enumerable.Range(0, days).Select(i => today.AddDays(i - days + 1)).Select(d => (d, s: data.GetValueOrDefault(d))).ToList();
-        double peak = Math.Max(1, series.Max(x => x.s));
-        var lines = new List<string> { "Reading time, last 14 days", "" };
-        foreach (var (d, s) in series)
-        {
-            var label = d.ToString("ddd MMM dd", CultureInfo.InvariantCulture);
-            lines.Add($"{label}  {new string('█', (int)Math.Round(s / peak * 30)),-30}  {(s > 0 ? Fmt.Dur(s) : "")}");
-        }
-        double total = series.Sum(x => x.s);
-        int active = series.Count(x => x.s > 0);
-        lines.Add("");
-        lines.Add($"Total {Fmt.Dur(total)} over {active} day(s)" + (active > 0 ? $", {Fmt.Dur(total / active)} per reading day" : ""));
-        lines.Add("");
-        lines.Add("Library");
-        lines.Add($"  {_books.Count} books");
-        lines.Add($"  {_books.Count(b => b.Status == Status.Reading)} reading, {_books.Count(b => b.Status == Status.Unread)} unread, {_books.Count(b => b.Status == Status.Finished)} finished");
-        lines.Add($"  {Fmt.Dur(_books.Sum(b => b.TimeSpent))} read in total");
-        var current = _books.Where(b => b.Status == Status.Reading).OrderByDescending(b => b.LastRead ?? DateTime.MinValue).Take(10).ToList();
-        if (current.Count > 0)
-        {
-            lines.Add("");
-            lines.Add("In progress");
-            foreach (var b in current)
-            {
-                var eta = b.EtaSeconds is { } e ? $"  ~{Fmt.Dur(e)} left" : "";
-                lines.Add($"  {Fmt.Bar(b.Progress, 12)} {Fmt.Pct(b.Progress)}  {TextWidth.Fit(b.DisplayTitle, 40, pad: false)}{eta}");
-            }
-        }
-        return lines;
-    }
-
     string[] HelpLines() => _keys.Changed.Count == 0 ? HelpText.Split('\n') :
         [.. HelpText.Split('\n'), "", " Your keys (keys.json); they replace the default keys above",
          .. _keys.Changed.Select(k => $"   {k.Keys,-17} {k.Action}")];
@@ -619,8 +588,12 @@ public sealed class LibraryView
             case "help" or "h":
                 Popup("Help", HelpLines());
                 break;
-            case "stats":
-                Popup("Stats", StatsLines());
+            case "stats" or "tracker":
+                Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals));
+                break;
+            case "export" when arg.Length > 0:
+                try { Message = $"Exported {_lib.ExportSessions(arg)} session(s) to {arg}"; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { Message = e.Message; }
                 break;
             case "noh" or "nohlsearch":
                 _query = null;
@@ -779,7 +752,7 @@ public sealed class LibraryView
                         Message = _showCovers ? "Covers on" : "Covers off";
                     }
                     break;
-                case "t": Popup("Stats", StatsLines()); break;
+                case "t": Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals)); break;
                 case "m": ToggleFinished(); break;
                 case "U":
                 {

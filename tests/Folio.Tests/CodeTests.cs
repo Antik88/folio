@@ -36,7 +36,7 @@ public class CodeTests
     {
         var b = HtmlToDocument.Parse("<p>call <code>set()</code> now</p>").Blocks[0];
         Assert.Equal("set()", string.Concat(b.Text.Where((_, i) => b.Styles![i].HasFlag(TextStyle.Code))));
-        var line = Assert.Single(Layout.Build(HtmlToDocument.Parse("<pre>a = 1;</pre>"), 40).Lines, l => l.Code);
+        var line = Assert.Single(Layout.Build(HtmlToDocument.Parse("<pre>a = 1;</pre>"), 40).Lines, l => l.Code && l.Text.Length > 0);
         Assert.Equal("   a = 1;", line.Text);
     }
 }

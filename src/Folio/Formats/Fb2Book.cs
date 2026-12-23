@@ -103,7 +103,7 @@ public sealed class Fb2Book : IEbook
     public Document LoadChapter(int index)
     {
         var b = new DocumentBuilder();
-        int heading = 0, indent = 0, bold = 0, italic = 0;
+        int heading = 0, indent = 0, bold = 0, italic = 0, code = 0;
         b.KindProvider = () =>
             heading > 0 ? (BlockKind.Heading, 0)
             : indent > 0 ? (BlockKind.Indent, indent - 1)
@@ -114,6 +114,7 @@ public sealed class Fb2Book : IEbook
             var s = TextStyle.None;
             if (bold > 0 || heading > 0) s |= TextStyle.Bold;
             if (italic > 0) s |= TextStyle.Italic;
+            if (code > 0) s |= TextStyle.Code;
             b.Style = s;
         }
 
@@ -190,6 +191,11 @@ public sealed class Fb2Book : IEbook
                     bold++; Style();
                     Inline(e);
                     bold--; Style();
+                    break;
+                case "code":
+                    code++; Style();
+                    Inline(e);
+                    code--; Style();
                     break;
                 case "sup":
                 case "sub":

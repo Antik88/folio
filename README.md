@@ -209,12 +209,18 @@ A color is `"default"` (from the terminal), a number from 0 to 255 (xterm palett
 `Library` also has `SelectionForeground` / `SelectionBackground`. If both colors of a selection or a status are
 `"default"`, folio reverses the colors of the text.
 
+Folio fills the `Code` colors that you do not set, and writes them into the file. The background is a little lighter
+than `Background` for a dark theme and a little darker for a light one, and the text colors are readable on it. If you
+change `Background` later, remove the `Code` lines to get new ones. The `default` theme cannot know the background of
+the terminal, so its code is light text on dark gray (`"#3b3b3b"`), which is also readable on a light terminal.
+A `CodeBackground` of `"default"` shows code without its own background.
+
 ```json
 {
   "Start": "sepia",
   "Reader": [
     { "Name": "default" },
-    { "Name": "sepia", "Foreground": "#5b4636", "Background": "#f4ecd8", "Heading": "#8b2500" }
+    { "Name": "sepia", "Foreground": "#5b4636", "Background": "#f4ecd8", "Heading": "#8b2500", "CodeBackground": "#e6dcc3" }
   ]
 }
 ```

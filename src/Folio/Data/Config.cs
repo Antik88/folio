@@ -153,12 +153,33 @@ public sealed class ReaderTheme
     /// <summary>Messages and prompts in the bottom row; both "default" = reversed colours.</summary>
     public ThemeColor StatusForeground { get; set; } = ThemeColor.Default;
     public ThemeColor StatusBackground { get; set; } = ThemeColor.Default;
-    /// <summary>Code has its own background, so these colours are readable in every theme.</summary>
-    public ThemeColor CodeForeground { get; set; } = new(252);
-    public ThemeColor CodeBackground { get; set; } = new(237);
-    public ThemeColor CodeComment { get; set; } = new(246);
-    public ThemeColor CodeString { get; set; } = new(114);
-    public ThemeColor CodeKeyword { get; set; } = new(176);
+
+    ThemeColor? _code, _codeBack, _comment, _string, _keyword;
+    /// <summary>Background of code. When it is not set: the theme's background, a little lighter or darker.</summary>
+    public ThemeColor CodeBackground
+    {
+        get
+        {
+            if (_codeBack is { } set) return set;
+            // the terminal's own background is not known: dark, and CodeForeground makes the text fit
+            var (r, g, b) = Tui.Style.ToRgb(Background.Value < 0 ? 235 : Background.Value);
+            int to = Tui.Style.IsLight(Background.Value) ? 0 : 255;
+            return new(Tui.Style.Rgb(r + (to - r) / 10, g + (to - g) / 10, b + (to - b) / 10));
+        }
+        set => _codeBack = value;
+    }
+    /// <summary>The terminal's own text colour may be unreadable on <see cref="CodeBackground"/>, so choose one that is not.</summary>
+    public ThemeColor CodeForeground
+    {
+        get => _code ?? (Foreground.Value >= 0 || CodeBackground.Value < 0 ? Foreground : OnCode(238, 252));
+        set => _code = value;
+    }
+    public ThemeColor CodeComment { get => _comment ?? OnCode(241, 246); set => _comment = value; }
+    public ThemeColor CodeString { get => _string ?? OnCode(22, 114); set => _string = value; }
+    public ThemeColor CodeKeyword { get => _keyword ?? OnCode(90, 176); set => _keyword = value; }
+
+    ThemeColor OnCode(int light, int dark) =>
+        new(Tui.Style.IsLight(CodeBackground.Value < 0 ? Background.Value : CodeBackground.Value) ? light : dark);
 
     internal Tui.Style Selection => ThemeConfig.Highlight(SelectionForeground, SelectionBackground);
     internal Tui.Style Status => ThemeConfig.Highlight(StatusForeground, StatusBackground);

@@ -1020,7 +1020,8 @@ public sealed class ReaderView
         var line = _lines[idx];
         string text = line.Text;
         bool drawn = line.ImageCells.Rows > 0 && _images!.DrawRow(_scr, y, x + (_width - line.ImageCells.Cols) / 2, line);
-        if (line.Code) _scr.Fill(y, x, _width, new Style(Theme.CodeForeground.Value, Theme.CodeBackground.Value));
+        var panel = new Style(Bg: line.Code ? Theme.CodeBackground.Value : -1);
+        if (line.Code) _scr.Fill(y, x, _width, panel);
         if (text.Length == 0) return;
 
         // search hits on this line: (start, end, current)
@@ -1051,7 +1052,7 @@ public sealed class ReaderView
             }
         }
         if (underlineRow && col < x + _width)
-            _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
+            _scr.Put(y, col, new string(' ', x + _width - col), panel.With(Attr.Underline));
     }
 
     Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)

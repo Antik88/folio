@@ -24,12 +24,13 @@ public static class Program
           folio --folders       list watched folders
           folio -r, --history   print the reading history
           folio -d, --dump X    print the text of a book (X: path, number or pattern)
+          folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
           folio -v, --version
 
         Formats: epub, epub3, fb2, fb2.zip, mobi, azw, azw3, URL.
         Library keys: press ? in the library; reader keys: press ? in a book.
-        Data and config.json: {0}
+        Data and configuration: {0}
         """;
 
     public static int Main(string[] args)
@@ -56,7 +57,7 @@ public static class Program
             return 1;
         }
 
-        using var lib = new Lib { FinishedThreshold = cfg.Setting.FinishedThreshold };
+        using var lib = new Lib { FinishedThreshold = cfg.Tracker.FinishedThreshold, MinSessionSeconds = cfg.Tracker.MinSessionSeconds };
         string startMessage = "";
         if (lib.GetMeta("epy_imported") == null && AppPaths.EpyDir is { } epyDir && args.FirstOrDefault() != "--import-epy")
         {
@@ -79,6 +80,9 @@ public static class Program
                     break;
                 case "--folders":
                     foreach (var f in lib.Folders()) Console.WriteLine(f);
+                    return 0;
+                case "--config":
+                    foreach (var f in Config.Files) Console.WriteLine(Path.Combine(AppPaths.Root, f));
                     return 0;
                 case "-r" or "--history":
                     PrintHistory(lib);
@@ -250,8 +254,8 @@ public static class Program
                 if (error != null) message = error;
             }
 
-            var view = new LibraryView(term, scr, lib, cfg.Setting, select);
-            if (lib.Folders().Count > 0) view.Rescan();
+            var view = new LibraryView(term, scr, lib, cfg, select);
+            if (cfg.Setting.RescanOnStart && lib.Folders().Count > 0) view.Rescan();
             view.Message = message;
             view.Reload(select);
             while (true)

@@ -12,8 +12,10 @@ namespace Folio.Reading;
 /// <summary>The reader: epy's keys and behaviour, drawn with our own screen.</summary>
 public sealed class ReaderView
 {
-    const int SpreadLeft = 10, SpreadMiddle = 7, SpreadRight = 10;
-    const int MinSpreadCols = SpreadLeft + 22 + SpreadMiddle + 22 + SpreadRight;
+    int SpreadLeft => Math.Clamp(_set.SpreadMargin, 0, 40);
+    int SpreadRight => SpreadLeft;
+    int SpreadMiddle => Math.Clamp(_set.SpreadGap, 1, 40);
+    int MinSpreadCols => SpreadLeft + 22 + SpreadMiddle + 22 + SpreadRight;
 
     readonly Terminal _term;
     readonly Screen _scr;
@@ -43,6 +45,8 @@ public sealed class ReaderView
 
     int _chapter, _row, _width, _singleWidth;
     int _spread;
+    readonly ThemeConfig _themes;
+    readonly double _idleSeconds;
     int _theme;
     bool _showProgress;
     string _count = "";
@@ -75,13 +79,15 @@ public sealed class ReaderView
         _scr = scr;
         _set = cfg.Setting;
         _km = cfg.Keys;
+        _themes = cfg.Theme;
+        _idleSeconds = cfg.Tracker.IdleMinutes * 60.0;
         _lib = lib;
         _book = book;
         _key = Lib.PathKey(book.Path);
         _seamless = _set.SeamlessBetweenChapters;
         _showProgress = _set.ShowProgressIndicator;
         _spread = _set.StartWithDoubleSpread ? 2 : 1;
-        _theme = Math.Clamp(_set.ColorTheme, 0, 2);
+        _theme = Math.Max(0, _themes.Reader.FindIndex(t => string.Equals(t.Name, _themes.Start, StringComparison.OrdinalIgnoreCase)));
         _win = new Windows(term, scr, _km, () => Render(flush: false));
         _docs = new Document?[book.ChapterCount];
         _progressAtStart = lib.ProgressOf(_key);
@@ -228,7 +234,7 @@ public sealed class ReaderView
     {
         _scr.Resize();
         var saved = _lib.GetReadingState(_key);
-        _singleWidth = saved?.TextWidth > 0 ? saved.TextWidth : _set.DefaultTextWidth;
+        _singleWidth = saved?.TextWidth > 0 ? saved.TextWidth : Math.Max(20, _set.DefaultTextWidth);
         bool useRel = saved?.TextWidth is null or 0;
         if (Cols <= _singleWidth + 4)
         {
@@ -249,7 +255,7 @@ public sealed class ReaderView
         finally
         {
             Save();
-            _active += Math.Min(_clock.Elapsed.TotalSeconds - _lastKeyAt, _set.IdleMinutes * 60.0);
+            _active += Math.Min(_clock.Elapsed.TotalSeconds - _lastKeyAt, _idleSeconds);
             _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
             _cts.Cancel();
             _speaker?.Stop();
@@ -324,7 +330,7 @@ public sealed class ReaderView
     void Tick()
     {
         double now = _clock.Elapsed.TotalSeconds;
-        _active += Math.Min(now - _lastKeyAt, _set.IdleMinutes * 60.0);
+        _active += Math.Min(now - _lastKeyAt, _idleSeconds);
         _lastKeyAt = now;
     }
 
@@ -410,8 +416,8 @@ public sealed class ReaderView
         else if (_km.Is("OpenImage", k)) return OpenImage();
         else if (_km.Is("SwitchColor", k))
         {
-            if (!hadCount) _theme = (_theme + 1) % 3;
-            else if (countText is "0" or "1" or "2") _theme = int.Parse(countText);
+            if (!hadCount) _theme = (_theme + 1) % _themes.Reader.Count;
+            else if (int.TryParse(countText, out int t) && t < _themes.Reader.Count) _theme = t;
         }
         else if (_km.Is("AddBookmark", k)) return AddBookmark();
         else if (_km.Is("ShowBookmarks", k)) return ShowBookmarks();
@@ -622,7 +628,7 @@ public sealed class ReaderView
         foreach (var (action, keys) in _km.UserKeys)
             sb.Append(TextWidth.PadLeft(keys, dig)).Append("  ").Append(Regex.Replace(action, "(?<!^)([A-Z])", " $1")).Append('\n');
         sb.Append("\nAlso: arrows, PgUp/PgDn, Space, Home/End, Tab (contents), Enter (follow), Esc / Ctrl-C (back to the library).");
-        sb.Append("\nn / N repeat the last search; a count before c picks a colour theme (0c 1c 2c); before = sets the width (60=).");
+        sb.Append("\nn / N repeat the last search; a count before c picks a colour theme (0c 1c 2c, see theme.json); before = sets the width (60=).");
         sb.Append("\nm + digit marks the position, ` + digit jumps back to it.");
         return sb.ToString();
     }
@@ -886,12 +892,7 @@ public sealed class ReaderView
     int TextX() => _spread == 1 ? Math.Max(0, (Cols - _width) / 2) : SpreadLeft;
     int TextXAlt() => SpreadLeft + _width + SpreadMiddle;
 
-    Style ThemeStyle() => _theme switch
-    {
-        1 => new Style(_set.DarkColorFG, _set.DarkColorBG),
-        2 => new Style(_set.LightColorFG, _set.LightColorBG),
-        _ => new Style(_set.DefaultColorFG, _set.DefaultColorBG),
-    };
+    Style ThemeStyle() => new(_themes.Reader[_theme].Foreground.Value, _themes.Reader[_theme].Background.Value);
 
     void Loader(string sub)
     {
@@ -970,7 +971,7 @@ public sealed class ReaderView
             _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
     }
 
-    static Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
+    Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
     {
         var ts = line.StyleAt(i);
         var a = Attr.None;
@@ -980,6 +981,6 @@ public sealed class ReaderView
         if (hits != null)
             foreach (var (s, e, cur) in hits)
                 if (i >= s && i < e) a |= cur ? Attr.Reverse : Attr.Underline;
-        return new Style(Attr: a);
+        return new Style(line.Kind == LineKind.Heading ? _themes.Reader[_theme].Heading.Value : -1, Attr: a);
     }
 }

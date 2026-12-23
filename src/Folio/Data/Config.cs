@@ -1,5 +1,8 @@
+using System.Globalization;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Folio.Data;
 
@@ -24,7 +27,6 @@ public static class AppPaths
     }
 
     public static string Database => Path.Combine(Root, "folio.db");
-    public static string ConfigFile => Path.Combine(Root, "config.json");
     public static string Covers => Path.Combine(Root, "covers");
 
     /// <summary>epy's data directory, if there is one.</summary>
@@ -53,32 +55,135 @@ public sealed class Settings
     public string DefaultViewer { get; set; } = "auto";
     public string DictionaryClient { get; set; } = "auto";
     public bool ShowProgressIndicator { get; set; } = true;
-    public bool PageScrollAnimation { get; set; } = false;
-    public bool MouseSupport { get; set; } = false;
     public bool StartWithDoubleSpread { get; set; } = false;
-    public int DefaultColorFG { get; set; } = -1;
-    public int DefaultColorBG { get; set; } = -1;
-    public int DarkColorFG { get; set; } = 252;
-    public int DarkColorBG { get; set; } = 235;
-    public int LightColorFG { get; set; } = 238;
-    public int LightColorBG { get; set; } = 253;
     public bool SeamlessBetweenChapters { get; set; } = false;
     public string? PreferredTTSEngine { get; set; }
     public List<string> TTSEngineArgs { get; set; } = new();
 
-    // ---- folio's own
+    // ---- reader
     /// <summary>Default text width for books opened for the first time.</summary>
     public int DefaultTextWidth { get; set; } = 80;
-    /// <summary>Colour theme to start with: 0 default, 1 dark, 2 light (c cycles them).</summary>
-    public int ColorTheme { get; set; } = 0;
-    /// <summary>Book covers in the library's details panel.</summary>
+    /// <summary>Empty columns at the left and right edge in the two-column view, and between the columns.</summary>
+    public int SpreadMargin { get; set; } = 10;
+    public int SpreadGap { get; set; } = 7;
+    /// <summary>Save the position this often while reading.</summary>
+    public int AutosaveSeconds { get; set; } = 30;
+
+    // ---- library
+    /// <summary>all, reading, unread or finished.</summary>
+    public string LibraryFilter { get; set; } = "all";
+    /// <summary>recent, title, author, progress or added.</summary>
+    public string LibrarySort { get; set; } = "recent";
+    public bool LibraryReverseSort { get; set; } = false;
+    /// <summary>The details panel and its width.</summary>
+    public bool ShowDetails { get; set; } = true;
+    public int DetailsWidth { get; set; } = 42;
+    /// <summary>Look for new books in the watched folders at start.</summary>
+    public bool RescanOnStart { get; set; } = true;
+    /// <summary>Book covers in the details panel.</summary>
     public bool Covers { get; set; } = true;
+    public int CoverHeight { get; set; } = 16;
+
+    // ---- terminal
     /// <summary>Use the 256-colour palette instead of 24-bit colour.</summary>
     public bool Colors256 { get; set; } = false;
+}
+
+/// <summary>A colour in theme.json: "default", 0..255 (xterm palette) or "#rrggbb".</summary>
+[JsonConverter(typeof(ThemeColorConverter))]
+public readonly record struct ThemeColor(int Value)
+{
+    public static readonly ThemeColor Default = new(-1);
+}
+
+sealed class ThemeColorConverter : JsonConverter<ThemeColor>
+{
+    public override ThemeColor Read(ref Utf8JsonReader r, Type type, JsonSerializerOptions o)
+    {
+        if (r.TokenType == JsonTokenType.Number && r.TryGetInt32(out int n) && n is >= -1 and <= 255) return new(n);
+        if (r.TokenType == JsonTokenType.String)
+        {
+            var s = r.GetString()!.Trim();
+            if (s.Equals("default", StringComparison.OrdinalIgnoreCase)) return ThemeColor.Default;
+            if (s.Length == 7 && s[0] == '#' && int.TryParse(s.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb))
+                return new(Tui.Style.RgbFlag | rgb);
+        }
+        throw new JsonException("a colour is \"default\", a number from 0 to 255, or \"#rrggbb\"");
+    }
+
+    public override void Write(Utf8JsonWriter w, ThemeColor c, JsonSerializerOptions o)
+    {
+        if (c.Value < 0) w.WriteStringValue("default");
+        else if ((c.Value & Tui.Style.RgbFlag) != 0) w.WriteStringValue($"#{c.Value & 0xFFFFFF:x6}");
+        else w.WriteNumberValue(c.Value);
+    }
+}
+
+public sealed class ReaderTheme
+{
+    public string Name { get; set; } = "";
+    public ThemeColor Foreground { get; set; } = ThemeColor.Default;
+    public ThemeColor Background { get; set; } = ThemeColor.Default;
+    public ThemeColor Heading { get; set; } = ThemeColor.Default;
+}
+
+public sealed class LibraryTheme
+{
+    public ThemeColor Foreground { get; set; } = ThemeColor.Default;
+    public ThemeColor Background { get; set; } = ThemeColor.Default;
+    public ThemeColor Accent { get; set; } = new(6);
+    public ThemeColor Finished { get; set; } = new(2);
+    public ThemeColor Reading { get; set; } = new(3);
+    public ThemeColor Missing { get; set; } = new(1);
+    public ThemeColor Muted { get; set; } = new(8);
+    public ThemeColor HeaderForeground { get; set; } = new(0);
+    public ThemeColor HeaderBackground { get; set; } = new(6);
+}
+
+public sealed class ThemeConfig
+{
+    public static List<ReaderTheme> BuiltIn() =>
+    [
+        new() { Name = "default" },
+        new() { Name = "dark", Foreground = new(252), Background = new(235) },
+        new() { Name = "light", Foreground = new(238), Background = new(253) },
+    ];
+
+    /// <summary>Name of the reader theme to start with; c cycles through the list.</summary>
+    public string Start { get; set; } = "default";
+    public List<ReaderTheme> Reader { get; set; } = BuiltIn();
+    public LibraryTheme Library { get; set; } = new();
+}
+
+public sealed class TrackerConfig
+{
+    /// <summary>Reading minutes per day; 0 = no goal, any reading keeps the streak.</summary>
+    public int DailyGoalMinutes { get; set; } = 20;
+    /// <summary>Books to finish per year; 0 = no goal.</summary>
+    public int YearlyGoalBooks { get; set; } = 0;
+    public DayOfWeek WeekStart { get; set; } = DayOfWeek.Monday;
+    public int CalendarWeeks { get; set; } = 26;
     /// <summary>A pause longer than this (no key pressed) does not count as reading time.</summary>
     public int IdleMinutes { get; set; } = 10;
+    /// <summary>Shorter sessions are not recorded.</summary>
+    public int MinSessionSeconds { get; set; } = 5;
     /// <summary>Progress from which a book counts as finished.</summary>
     public double FinishedThreshold { get; set; } = 0.99;
+}
+
+public sealed class KeysConfig
+{
+    public Dictionary<string, string> Reader { get; set; } = new();
+    public Dictionary<string, string> Library { get; set; } = new();
+
+    /// <summary>List every action, so that the file shows what can be changed.</summary>
+    internal void Complete()
+    {
+        Reader ??= new();
+        Library ??= new();
+        foreach (var (action, def) in Keymap.Defaults) Reader.TryAdd(action, def);
+        foreach (var (action, def) in LibraryKeymap.Defaults) Library.TryAdd(action, def);
+    }
 }
 
 /// <summary>Reader key bindings: action → keys. User keys come first, built-ins are added.</summary>
@@ -128,7 +233,7 @@ public sealed class Keymap
     }
 
     /// <summary>"k", "<C-d>", or several separated by spaces ("j <C-n>").</summary>
-    static IEnumerable<string> Split(string spec)
+    internal static IEnumerable<string> Split(string spec)
     {
         if (spec.Length == 1) { yield return spec; yield break; }
         foreach (var part in spec.Split(' ', StringSplitOptions.RemoveEmptyEntries)) yield return part;
@@ -138,77 +243,149 @@ public sealed class Keymap
     public string First(string action) => _keys[action].First();
 }
 
+/// <summary>Library key bindings: the user's keys are translated to the default ones, which the library handles.</summary>
+public sealed class LibraryKeymap
+{
+    public static readonly (string Action, string Default)[] Defaults =
+    [
+        ("Down", "j"), ("Up", "k"), ("Top", "g"), ("Bottom", "G"), ("Open", "l"),
+        ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("Filter", "f"), ("Sort", "s"), ("ReverseSort", "S"),
+        ("Details", "i"), ("Covers", "c"), ("Tracker", "t"),
+        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"),
+        ("AddFolder", "a"), ("Rescan", "r"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
+    ];
+
+    readonly Dictionary<string, string> _map = new();
+    /// <summary>Bindings that differ from the defaults (for the help window).</summary>
+    public readonly List<(string Action, string Keys)> Changed = new();
+
+    public LibraryKeymap(Dictionary<string, string> user)
+    {
+        foreach (var (action, def) in Defaults)
+            if (user.TryGetValue(action, out var spec) && !string.IsNullOrEmpty(spec) && spec != def)
+            {
+                Changed.Add((action, spec));
+                _map[def] = ""; // the old key is free now
+            }
+        foreach (var (action, spec) in Changed)
+            foreach (var key in Keymap.Split(spec)) _map[key] = Defaults.First(d => d.Action == action).Default;
+    }
+
+    /// <summary>The default key for what the user pressed; "" when it does nothing any more.</summary>
+    public string Translate(string key) => _map.GetValueOrDefault(key, key);
+}
+
+/// <summary>
+/// folio's settings, one file per topic: config.json (general), theme.json (colours),
+/// keys.json (key bindings), tracker.json (goals and time tracking).
+/// </summary>
 public sealed class Config
 {
-    public Settings Setting { get; set; } = new();
-    public Dictionary<string, string> Keymap { get; set; } = new();
+    public static readonly string[] Files = ["config.json", "theme.json", "keys.json", "tracker.json"];
+
+    public Settings Setting { get; private set; } = new();
+    public ThemeConfig Theme { get; private set; } = new();
+    public KeysConfig KeyBindings { get; private set; } = new();
+    public TrackerConfig Tracker { get; private set; } = new();
 
     Keymap? _keymap;
-    public Keymap Keys => _keymap ??= new Keymap(Keymap);
+    public Keymap Keys => _keymap ??= new Keymap(KeyBindings.Reader);
 
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
-
-    public static Config Load()
+    static readonly JsonSerializerOptions Json = new()
     {
-        var path = AppPaths.ConfigFile;
-        Config cfg;
-        if (File.Exists(path))
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // "<C-d>", not "\u003CC-d\u003E"
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    /// <exception cref="InvalidDataException">A file is not valid; the message names it.</exception>
+    public static Config Load(string? root = null)
+    {
+        root ??= AppPaths.Root;
+        string main = Path.Combine(root, Files[0]);
+        var cfg = new Config();
+        bool old = false;
+        if (!File.Exists(main)) cfg.TakeEpy();
+        else if (Parse(main, t => JsonNode.Parse(t) as JsonObject) is { } o && (o["Setting"] ?? o["Keymap"]) is JsonObject)
         {
-            try
-            {
-                cfg = JsonSerializer.Deserialize<Config>(File.ReadAllText(path), Json) ?? new Config();
-            }
-            catch (JsonException e)
-            {
-                throw new InvalidDataException($"{path}: {e.Message}");
-            }
-            // add settings introduced by newer versions, keep the user's values
-            Save(cfg);
+            // versions before theme.json, keys.json and tracker.json had everything in config.json
+            Parse(main, _ => { cfg.TakeSingleFile(o); return true; });
+            old = true;
+            TryIo(() => File.Copy(main, Path.Combine(root, "config.old.json"), overwrite: true));
         }
-        else
+
+        cfg.Setting = Sync(main, cfg.Setting, read: !old);
+        cfg.Theme = Sync(Path.Combine(root, Files[1]), cfg.Theme, fix: t =>
         {
-            cfg = FromEpy() ?? new Config();
-            Save(cfg);
-        }
-        foreach (var (action, def) in Data.Keymap.Defaults) cfg.Keymap.TryAdd(action, def);
+            t.Library ??= new();
+            t.Reader?.RemoveAll(x => x == null);
+            if (t.Reader is not { Count: > 0 }) t.Reader = ThemeConfig.BuiltIn();
+        });
+        cfg.KeyBindings = Sync(Path.Combine(root, Files[2]), cfg.KeyBindings, fix: k => k.Complete());
+        cfg.Tracker = Sync(Path.Combine(root, Files[3]), cfg.Tracker);
         return cfg;
     }
 
-    static void Save(Config cfg)
+    /// <summary>Read a file over the defaults, then write it back if settings are missing in it.</summary>
+    static T Sync<T>(string path, T value, bool read = true, Action<T>? fix = null) where T : class
     {
-        foreach (var (action, def) in Data.Keymap.Defaults) cfg.Keymap.TryAdd(action, def);
-        try { File.WriteAllText(AppPaths.ConfigFile, JsonSerializer.Serialize(cfg, Json)); }
-        catch (IOException) { }
+        string? text = null;
+        if (read && File.Exists(path)) value = Parse(path, t => JsonSerializer.Deserialize<T>(text = t, Json)) ?? value;
+        fix?.Invoke(value);
+        var full = JsonSerializer.Serialize(value, Json);
+        if (full != text) TryIo(() => File.WriteAllText(path, full));
+        return value;
+    }
+
+    static T Parse<T>(string path, Func<string, T> parse)
+    {
+        try { return parse(File.ReadAllText(path)); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { throw new InvalidDataException($"{path}: {e.Message}"); }
+    }
+
+    static void TryIo(Action a)
+    {
+        try { a(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // read-only home: run with what we have
     }
 
     /// <summary>Start from epy's configuration.json so its settings and keys carry over.</summary>
-    static Config? FromEpy()
+    void TakeEpy()
     {
-        var dir = AppPaths.EpyDir;
-        if (dir == null) return null;
-        var file = Path.Combine(dir, "configuration.json");
-        if (!File.Exists(file)) return null;
+        if (AppPaths.EpyDir is not { } dir) return;
         try
         {
-            var node = JsonNode.Parse(File.ReadAllText(file));
-            var cfg = new Config();
-            if (node?["Setting"] is JsonObject s)
-            {
-                var merged = JsonSerializer.SerializeToNode(cfg.Setting, Json)!.AsObject();
-                foreach (var (k, v) in s)
-                    if (merged.ContainsKey(k) && v != null) merged[k] = v.DeepClone();
-                cfg.Setting = merged.Deserialize<Settings>(Json) ?? new Settings();
-                // epy turns animation off on Windows anyway
-                cfg.Setting.PageScrollAnimation = false;
-            }
-            if (node?["Keymap"] is JsonObject km)
-                foreach (var (k, v) in km)
-                    if (v?.GetValueKind() == JsonValueKind.String) cfg.Keymap[k] = v.GetValue<string>();
-            return cfg;
+            if (JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "configuration.json"))) is JsonObject o) TakeSingleFile(o);
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or IOException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or IOException) { }
+    }
+
+    /// <summary>The layout of epy's configuration.json and of older folio versions: "Setting" and "Keymap".</summary>
+    void TakeSingleFile(JsonObject o)
+    {
+        if (o["Setting"] is JsonObject s)
         {
-            return null;
+            Setting = Merge(Setting, s);
+            Tracker = Merge(Tracker, s);
+            int Int(string key, int fallback) => s[key] is JsonValue v && v.TryGetValue(out int n) && n is >= -1 and <= 255 ? n : fallback;
+            foreach (var (theme, name) in Theme.Reader.Zip(["Default", "Dark", "Light"]))
+            {
+                theme.Foreground = new(Int(name + "ColorFG", theme.Foreground.Value));
+                theme.Background = new(Int(name + "ColorBG", theme.Background.Value));
+            }
+            Theme.Start = Theme.Reader[Math.Clamp(Int("ColorTheme", 0), 0, 2)].Name;
         }
+        if (o["Keymap"] is JsonObject km)
+            foreach (var (k, v) in km)
+                if (v?.GetValueKind() == JsonValueKind.String) KeyBindings.Reader[k] = v.GetValue<string>();
+    }
+
+    static T Merge<T>(T value, JsonObject from)
+    {
+        var merged = JsonSerializer.SerializeToNode(value, Json)!.AsObject();
+        foreach (var (k, v) in from)
+            if (merged.ContainsKey(k) && v != null) merged[k] = v.DeepClone();
+        return merged.Deserialize<T>(Json)!;
     }
 }

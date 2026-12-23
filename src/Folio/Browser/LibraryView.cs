@@ -99,13 +99,16 @@ public sealed class LibraryView
                              :import (bring over epy's progress again)
            q  ZZ             quit
 
-         Keys follow the physical keyboard, so they work with a Russian layout too.
+         Keys follow the physical keyboard, so they work with a Russian or Belarusian layout too.
+         Colours, keys, time tracking: theme.json, keys.json, tracker.json, config.json (folio --config).
         """;
 
     readonly Terminal _term;
     readonly Screen _scr;
     readonly Lib _lib;
     readonly Settings _set;
+    readonly LibraryTheme _theme;
+    readonly LibraryKeymap _keys;
     List<Book> _books = new();
     List<Book> _view = new();
     string _filter = "all", _sort = "recent";
@@ -122,19 +125,25 @@ public sealed class LibraryView
     readonly string _coversWhy = "";
     bool _showCovers;
 
-    Style Accent => new(6);
-    Style Done => new(2);
-    Style ReadingC => new(3);
-    Style Missing => new(1);
-    Style Muted => new(8);
-    Style Header => new(0, 6, Attr.Bold);
+    Style Accent => new(_theme.Accent.Value);
+    Style Done => new(_theme.Finished.Value);
+    Style ReadingC => new(_theme.Reading.Value);
+    Style Missing => new(_theme.Missing.Value);
+    Style Muted => new(_theme.Muted.Value);
+    Style Header => new(_theme.HeaderForeground.Value, _theme.HeaderBackground.Value, Attr.Bold);
 
-    public LibraryView(Terminal term, Screen scr, Lib lib, Settings set, string? selectKey = null)
+    public LibraryView(Terminal term, Screen scr, Lib lib, Config cfg, string? selectKey = null)
     {
         _term = term;
         _scr = scr;
         _lib = lib;
-        _set = set;
+        var set = _set = cfg.Setting;
+        _theme = cfg.Theme.Library;
+        _keys = new LibraryKeymap(cfg.KeyBindings.Library);
+        if (Filters.Contains(set.LibraryFilter)) _filter = set.LibraryFilter;
+        if (Sorts.Contains(set.LibrarySort)) _sort = set.LibrarySort;
+        _reverse = set.LibraryReverseSort;
+        _showInfo = set.ShowDetails;
         var env = Environment.GetEnvironmentVariable("FOLIO_COVERS");
         bool coversOff = !set.Covers || env is "0" or "off" or "no" or "false";
         if (coversOff) _coversWhy = "Covers are off (Covers in config.json, or FOLIO_COVERS=0)";
@@ -202,7 +211,7 @@ public sealed class LibraryView
 
     // -------------------------------------------------------------- geometry
     int ListRows => Math.Max(1, _scr.Rows - 3);
-    int InfoWidth => _showInfo && _scr.Cols >= 90 ? 42 : 0;
+    int InfoWidth => _showInfo && _scr.Cols >= 90 ? Math.Clamp(_set.DetailsWidth, 20, _scr.Cols - 48) : 0;
 
     void Clamp()
     {
@@ -230,7 +239,7 @@ public sealed class LibraryView
     public void Draw(bool flush = true)
     {
         _scr.Resize();
-        _scr.Base = Style.Default;
+        _scr.Base = new Style(_theme.Foreground.Value, _theme.Background.Value);
         _scr.Clear();
         int rows = _scr.Rows, cols = _scr.Cols;
         if (rows < 6 || cols < 40)
@@ -375,7 +384,7 @@ public sealed class LibraryView
     (int w, int h)? CoverSize(int availRows, int width)
     {
         if (!_showCovers || _store == null) return null;
-        int h = Math.Min(16, availRows - 14);
+        int h = Math.Min(_set.CoverHeight, availRows - 14);
         if (h < 6) return null;
         int w = Math.Min(width - 1, (int)Math.Round(h * 4 / 3.0));
         return w >= 6 ? (w, h) : null;
@@ -479,6 +488,10 @@ public sealed class LibraryView
         }
         return lines;
     }
+
+    string[] HelpLines() => _keys.Changed.Count == 0 ? HelpText.Split('\n') :
+        [.. HelpText.Split('\n'), "", " Your keys (keys.json); they replace the default keys above",
+         .. _keys.Changed.Select(k => $"   {k.Keys,-17} {k.Action}")];
 
     // ----------------------------------------------------------------- input
     Key GetKey(bool wake = false)
@@ -604,7 +617,7 @@ public sealed class LibraryView
                 RebuildView();
                 break;
             case "help" or "h":
-                Popup("Help", HelpText.Split('\n'));
+                Popup("Help", HelpLines());
                 break;
             case "stats":
                 Popup("Stats", StatsLines());
@@ -669,6 +682,7 @@ public sealed class LibraryView
                 _count += k.Name;
                 continue;
             }
+            k = new Key(_keys.Translate(k.Name), k.Char);
             int? count = _count.Length > 0 ? int.Parse(_count.Length > 6 ? _count[..6] : _count) : null;
             _count = "";
             int n = count ?? 1;
@@ -721,7 +735,7 @@ public sealed class LibraryView
                     return b.Path;
                 }
                 case "/": StartSearch(backward: false); break;
-                case "?" or "<F1>": Popup("Help", HelpText.Split('\n')); break;
+                case "?" or "<F1>": Popup("Help", HelpLines()); break;
                 case "n" or "N":
                     if (_query == null)
                     {

@@ -115,7 +115,8 @@ public sealed class Terminal : IDisposable
     {
         var mods = info.Modifiers;
         char ch = info.KeyChar;
-        bool ctrl = (mods & ConsoleModifiers.Control) != 0;
+        // AltGr arrives as Ctrl+Alt: German AltGr+Q is "@", not Ctrl-Q
+        bool ctrl = (mods & ConsoleModifiers.Control) != 0 && (mods & ConsoleModifiers.Alt) == 0;
         bool shift = (mods & ConsoleModifiers.Shift) != 0;
 
         switch (info.Key)
@@ -153,6 +154,8 @@ public sealed class Terminal : IDisposable
             if (char.IsUpper(ch) || shift) latin = char.ToUpperInvariant(latin);
             return new Key(latin.ToString(), ch);
         }
+        // the "/ ?" key types ". ," in Russian and Belarusian layouts
+        if (info.Key == ConsoleKey.Oem2 && ch is '.' or ',') return new Key(ch == '.' ? "/" : "?", ch);
         if (!char.IsAscii(ch) && LayoutPunct.TryGetValue(ch, out var p)) return new Key(p.ToString(), ch);
         return new Key(ch.ToString(), ch);
     }

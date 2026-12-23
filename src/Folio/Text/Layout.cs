@@ -33,6 +33,12 @@ public sealed class Line
 /// <summary>A chapter wrapped to a text width.</summary>
 public sealed class Layout
 {
+    /// <summary>Invisible in the text; marks where a word may be split.</summary>
+    public const char SoftHyphen = '\u00AD';
+    /// <summary>End of a line whose last word was split at a soft hyphen. The second char is not drawn.</summary>
+    public const string SoftBreak = "-\u00AD";
+    public const string RuleText = "────────";
+
     public readonly List<Line> Lines = new();
     /// <summary>anchor id → row.</summary>
     public readonly Dictionary<string, int> Anchors = new(StringComparer.Ordinal);
@@ -69,6 +75,9 @@ public sealed class Layout
                     lastBlank = false;
                     Add(new Line("", null, LineKind.Blank));
                     break;
+                case BlockKind.Rule:
+                    Add(new Line(TextWidth.Center(RuleText, width), null, LineKind.Decoration));
+                    break;
                 case BlockKind.Image:
                 {
                     var l = new Line(TextWidth.Center("[IMAGE]", width), null, LineKind.Image) { ImageSrc = b.ImageSrc };
@@ -98,8 +107,8 @@ public sealed class Layout
                         first = rest = new string(' ', 3 * (depth + 1));
                     else if (b.Kind == BlockKind.Bullet)
                     {
-                        first = new string(' ', 3 * depth) + " - ";
-                        rest = new string(' ', 3 * (depth + 1));
+                        first = new string(' ', 3 * depth) + " " + (b.Marker ?? "-") + " ";
+                        rest = new string(' ', first.Length);
                     }
                     foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, first, rest))
                         Add(new Line(text, styles, LineKind.Text));
@@ -190,8 +199,23 @@ public sealed class Layout
 
         void Append(int from, int to)
         {
-            line.Append(text, from, to - from);
-            for (int k = from; k < to; k++) lstyles.Add(styles != null && k < styles.Length ? styles[k] : TextStyle.None);
+            for (int k = from; k < to; k++)
+            {
+                if (text[k] == SoftHyphen) continue;
+                line.Append(text[k]);
+                lstyles.Add(styles != null && k < styles.Length ? styles[k] : TextStyle.None);
+            }
+        }
+
+        // the first part of a split word; a used soft hyphen becomes visible
+        void AppendCut(int from, int cut)
+        {
+            Append(from, cut);
+            if (text[cut - 1] != SoftHyphen) return;
+            line.Append(SoftBreak);
+            var st = styles != null && cut - 1 < styles.Length ? styles[cut - 1] : TextStyle.None;
+            lstyles.Add(st);
+            lstyles.Add(st);
         }
 
         StartLine();
@@ -227,7 +251,7 @@ public sealed class Layout
                 if (cut > ws)
                 {
                     Append(ws - 1, ws);
-                    Append(ws, cut);
+                    AppendCut(ws, cut);
                     Emit();
                     lineHasWord = false;
                     i = cut;
@@ -257,7 +281,7 @@ public sealed class Layout
                     }
                     int cut = HyphenCut(text, start, end, room);
                     if (cut <= start) cut = CutAt(text, start, end, Math.Max(1, room));
-                    Append(start, cut);
+                    AppendCut(start, cut);
                     Emit();
                     lineHasWord = false;
                     start = cut;
@@ -305,6 +329,8 @@ public sealed class Layout
             // a hyphen between letters, as textwrap's break_on_hyphens
             if ((s[i] == '-' || s[i] == '\u2010') && i > from && char.IsLetterOrDigit(s[i - 1]) && char.IsLetterOrDigit(s[i + 1]))
                 best = i + 1;
+            // a soft hyphen needs room for the "-" it turns into
+            else if (s[i] == SoftHyphen && i > from && w < room) best = i + 1;
         }
         return best;
     }
@@ -320,6 +346,8 @@ public sealed class Layout
             w += cw;
             i += len;
         }
+        // no dash here: there is no room for one
+        while (i > from + 1 && i < to && s[i - 1] == SoftHyphen) i--;
         return i;
     }
 }

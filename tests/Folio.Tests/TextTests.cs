@@ -116,6 +116,50 @@ public class TextTests
         Assert.Equal(4, Layout.Build(doc, 20).Lines.Sum(l => l.Letters));
     }
 
+    [Fact]
+    public void Ordered_lists_have_numbers()
+    {
+        var t = Texts("<ol><li>one<ul><li>in</li></ul></li><li><p>two</p><p>more</p></li></ol><ol start=\"9\"><li>nine</li><li>ten is long enough so that this line has to wrap</li></ol>", 40);
+        Assert.Contains(" 1. one", t);
+        Assert.Contains("    - in", t);
+        Assert.Contains(" 2. two", t);
+        Assert.Contains("    more", t);
+        Assert.Contains(" 9. nine", t);
+        Assert.Contains(" 10. ten is long enough so that this", t);
+        Assert.Contains("     line has to wrap", t);
+    }
+
+    [Fact]
+    public void Scene_breaks_and_inline_quotes()
+    {
+        var doc = HtmlToDocument.Parse("<p>He said <q>come <q>in</q></q>.</p><hr/><p>x</p>");
+        var t = Layout.Build(doc, 40).Lines.Select(l => l.Text.Trim()).ToList();
+        Assert.Contains("He said “come ‘in’”.", t);
+        Assert.Contains(Layout.RuleText, t);
+        Assert.Contains(Layout.RuleText, doc.PlainText());
+    }
+
+    [Fact]
+    public void Letters_in_two_parts_are_joined()
+    {
+        // Belarusian ў ё й and German ü ö, as macOS and some converters store them
+        var t = Texts("<p>у\u0306се у\u0306 нашай кай\u0308 Mu\u0308ller scho\u0308n зе&#1080;&#774;</p>", 60);
+        Assert.Equal("\u045Eсе \u045E нашай кай\u0308 M\u00FCller sch\u00F6n зе\u0439", t[0]);
+    }
+
+    [Theory]
+    [InlineData("сель\u00ADска\u00ADгаспадарчы", 10, "сельска-", "гаспадарчы")]
+    [InlineData("Donau\u00ADdampf\u00ADschiff", 12, "Donaudampf-", "schiff")]
+    public void Soft_hyphens_show_only_where_a_word_is_split(string word, int width, string first, string second)
+    {
+        static string Seen(string s) => s.Replace("\u00AD", "");
+        Assert.Equal(Seen(word), Texts($"<p>{word}</p>", 60)[0]);
+        var t = Texts($"<p>{word}</p>", width);
+        Assert.Equal([first, second], t.Take(2).Select(Seen));
+        Assert.All(t, l => Assert.True(TextWidth.Of(l) <= width));
+        Assert.Equal(Seen(word), HtmlToDocument.Parse($"<p>{word}</p>").PlainText().Trim());
+    }
+
     [Theory]
     [InlineData("hello", 10, true, "hello     ")]
     [InlineData("hello world", 8, false, "hello w…")]
@@ -130,10 +174,19 @@ public class TextTests
     [InlineData('ж', ConsoleKey.Oem1, false, ";")]
     [InlineData('/', ConsoleKey.Oem2, false, "/")]
     [InlineData('\x04', ConsoleKey.D, false, "<C-d>")]
+    [InlineData('ў', ConsoleKey.O, false, "o")]
+    [InlineData('і', ConsoleKey.B, false, "b")]
+    [InlineData('.', ConsoleKey.Oem2, false, "/")]
+    [InlineData(',', ConsoleKey.Oem2, true, "?")]
     public void Keys_follow_the_physical_layout(char ch, ConsoleKey key, bool shift, string name)
     {
         bool ctrl = ch < ' ';
         var k = Terminal.Translate(new ConsoleKeyInfo(ch, key, shift, false, ctrl));
         Assert.Equal(name, k.Name);
+        Assert.Equal(ch, k.Char); // what a text prompt gets
     }
+
+    [Fact]
+    public void AltGr_types_a_character() =>
+        Assert.Equal("@", Terminal.Translate(new ConsoleKeyInfo('@', ConsoleKey.Q, false, alt: true, control: true)).Name);
 }

@@ -10,6 +10,7 @@ public static class TextWidth
     {
         int c = r.Value;
         if (c < 0x20 || (c >= 0x7F && c < 0xA0)) return 0;
+        if (c == Layout.SoftHyphen) return 0;
         if (c < 0x300) return 1;
         var cat = Rune.GetUnicodeCategory(r);
         if (cat is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format)

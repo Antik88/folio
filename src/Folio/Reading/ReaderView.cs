@@ -212,7 +212,7 @@ public sealed class ReaderView
         var cum = Volatile.Read(ref _cumLetters);
         if (cum == null || _lines.Count == 0) return null;
         int upto = Math.Clamp(_row + Page - 1, 0, _lines.Count);
-        return (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters;
+        return Math.Min(1, (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters); // list markers count in lines only
     }
 
     void Save()
@@ -730,6 +730,7 @@ public sealed class ReaderView
         if (string.IsNullOrEmpty(text)) return null;
         try
         {
+            text = text.Normalize(); // book text is normalized too
             _search = new Regex(text, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
             _searchText = text;
         }
@@ -836,6 +837,7 @@ public sealed class ReaderView
             var l = _lines[r];
             if (l.Kind is LineKind.Image or LineKind.Decoration) continue;
             if (string.IsNullOrWhiteSpace(l.Text)) sb.Append("\n. \n");
+            else if (l.Text.EndsWith(Layout.SoftBreak)) sb.Append(l.Text.TrimStart()[..^2]); // the word goes on
             else sb.Append(l.Text.Trim()).Append(' ');
         }
         _scr.Put(Rows - 1, 0, " Speaking! ", new Style(Attr: Attr.Reverse));

@@ -177,7 +177,7 @@ public static class HtmlToDocument
     {
         "p", "div", "section", "article", "header", "footer", "aside", "nav", "main",
         "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "dl", "dt", "dd",
-        "blockquote", "q", "pre", "table", "tr", "thead", "tbody", "tfoot", "caption",
+        "blockquote", "pre", "table", "tr", "thead", "tbody", "tfoot", "caption",
         "figure", "figcaption", "center", "address", "hr", "body", "html", "pagebreak",
     };
 
@@ -186,13 +186,21 @@ public static class HtmlToDocument
     public static Document Parse(string html)
     {
         var b = new DocumentBuilder();
-        int hidden = 0, heading = 0, indent = 0, bullet = 0, pre = 0, bold = 0, italic = 0, underline = 0;
+        int hidden = 0, heading = 0, indent = 0, quotes = 0, pre = 0, bold = 0, italic = 0, underline = 0;
         var supStack = new Stack<(int start, bool sup)>();
+        var lists = new Stack<int?>();    // next number of each open list; null = <ul>
+        var items = new Stack<string?>(); // marker of each open <li>; null = dash
 
         b.KindProvider = () =>
         {
             if (heading > 0) return (BlockKind.Heading, 0);
-            if (bullet > 0) return (BlockKind.Bullet, Math.Max(0, bullet - 1) + indent);
+            if (items.TryPop(out var marker))
+            {
+                b.Marker = marker;
+                // later paragraphs of a numbered item line up under the first, without the number
+                items.Push(marker == null ? null : new string(' ', marker.Length));
+                return (BlockKind.Bullet, items.Count - 1 + indent);
+            }
             if (indent > 0) return (BlockKind.Indent, indent - 1);
             return (BlockKind.Para, 0);
         };
@@ -232,8 +240,23 @@ public static class HtmlToDocument
                     if (BlockTags.Contains(name)) b.Break();
 
                     if (isHeading) heading++;
-                    else if (name is "blockquote" or "q" or "dd" or "dt") indent++;
-                    else if (name == "li") bullet++;
+                    else if (name is "blockquote" or "dd" or "dt") indent++;
+                    else if (name == "q") b.Text(quotes++ % 2 == 0 ? "“" : "‘");
+                    else if (name == "hr") b.Rule();
+                    else if (name == "ul") lists.Push(null);
+                    else if (name == "ol") lists.Push(int.TryParse(t.Attr("start"), out int first) ? first : 1);
+                    else if (name == "li")
+                    {
+                        string? marker = null;
+                        if (lists.TryPeek(out var next) && next is { } number)
+                        {
+                            if (int.TryParse(t.Attr("value"), out int value)) number = value;
+                            marker = number + ".";
+                            lists.Pop();
+                            lists.Push(number + 1);
+                        }
+                        items.Push(marker);
+                    }
                     else if (name == "pre") pre++;
                     else if (name is "b" or "strong") bold++;
                     else if (name is "i" or "em" or "cite" or "dfn" or "var") italic++;
@@ -276,8 +299,13 @@ public static class HtmlToDocument
             bool isHeading = name.Length == 2 && name[0] == 'h' && name[1] is >= '1' and <= '6';
             if (BlockTags.Contains(name)) b.Break();
             if (isHeading) heading = Math.Max(0, heading - 1);
-            else if (name is "blockquote" or "q" or "dd" or "dt") indent = Math.Max(0, indent - 1);
-            else if (name == "li") bullet = Math.Max(0, bullet - 1);
+            else if (name is "blockquote" or "dd" or "dt") indent = Math.Max(0, indent - 1);
+            else if (name == "q")
+            {
+                if (quotes > 0) b.Text(--quotes % 2 == 0 ? "”" : "’");
+            }
+            else if (name is "ul" or "ol") lists.TryPop(out _);
+            else if (name == "li") items.TryPop(out _);
             else if (name == "pre") pre = Math.Max(0, pre - 1);
             else if (name is "b" or "strong") bold = Math.Max(0, bold - 1);
             else if (name is "i" or "em" or "cite" or "dfn" or "var") italic = Math.Max(0, italic - 1);

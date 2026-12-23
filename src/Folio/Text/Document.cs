@@ -20,6 +20,7 @@ public enum BlockKind
     Pre,      // preformatted: line breaks kept, no word wrap
     Image,    // [IMAGE] placeholder
     Blank,    // an explicit empty line
+    Rule,     // a scene break (<hr>)
 }
 
 /// <summary>One logical paragraph of a chapter, before wrapping.</summary>
@@ -33,6 +34,8 @@ public sealed class Block
     /// <summary>Blank line after this block (false for line breaks inside a paragraph).</summary>
     public bool GapAfter = true;
     public int Depth; // list / quote nesting, adds indentation
+    /// <summary>What a list item starts with, e.g. "3."; null means a dash.</summary>
+    public string? Marker;
 
     public override string ToString() => $"{Kind}: {Text}";
 }
@@ -62,7 +65,7 @@ public sealed class Document
     {
         int n = 0;
         foreach (var c in s)
-            if (!char.IsWhiteSpace(c) && !char.IsLowSurrogate(c)) n++;
+            if (!char.IsWhiteSpace(c) && !char.IsLowSurrogate(c) && c != Layout.SoftHyphen) n++;
         return n;
     }
 
@@ -72,7 +75,7 @@ public sealed class Document
         var sb = new StringBuilder();
         foreach (var b in Blocks)
         {
-            sb.Append(b.Kind == BlockKind.Image ? "[IMAGE]" : b.Text);
+            sb.Append(b.Kind switch { BlockKind.Image => "[IMAGE]", BlockKind.Rule => Layout.RuleText, _ => b.Text.Replace("\u00AD", "") });
             sb.Append(b.GapAfter ? "\n\n" : "\n");
         }
         return sb.ToString();
@@ -93,6 +96,8 @@ public sealed class DocumentBuilder
 
     public TextStyle Style;
     public bool Preformatted;
+    /// <summary>List marker for the next block; set by <see cref="KindProvider"/>.</summary>
+    public string? Marker;
 
     /// <summary>Kind and nesting the current paragraph gets when its first text arrives.</summary>
     public Func<(BlockKind kind, int depth)> KindProvider = () => (BlockKind.Para, 0);
@@ -117,6 +122,7 @@ public sealed class DocumentBuilder
     public void Text(string s)
     {
         if (string.IsNullOrEmpty(s)) return;
+        s = Compose(s);
         if (!Preformatted)
         {
             s = CollapseWhitespace(s);
@@ -172,6 +178,7 @@ public sealed class DocumentBuilder
                 Depth = _depth,
                 Text = text,
                 GapAfter = gapAfter,
+                Marker = _kind == BlockKind.Bullet ? Marker : null,
                 Styles = _anyStyle ? _styles.GetRange(0, text.Length).ToArray() : null,
             };
             AddBlock(block);
@@ -199,6 +206,12 @@ public sealed class DocumentBuilder
         AddBlock(new Block { Kind = BlockKind.Image, ImageSrc = src, Text = "[IMAGE]" });
     }
 
+    public void Rule()
+    {
+        Break();
+        AddBlock(new Block { Kind = BlockKind.Rule });
+    }
+
     public void BlankLine()
     {
         Break();
@@ -218,6 +231,17 @@ public sealed class DocumentBuilder
         foreach (var a in _pendingAnchors) _doc.Anchors.TryAdd(a, Math.Max(0, _doc.Blocks.Count - 1));
         _pendingAnchors.Clear();
         return _doc;
+    }
+
+    /// <summary>
+    /// "у" + combining breve → "ў", "u" + combining diaeresis → "ü": many terminals draw
+    /// the two-part form badly, and a search would not find it.
+    /// </summary>
+    static string Compose(string s)
+    {
+        if (s.AsSpan().IndexOfAnyInRange('\u0300', '\u036F') < 0) return s;
+        try { return s.Normalize(); }
+        catch (ArgumentException) { return s; } // broken surrogates
     }
 
     static string CollapseWhitespace(string s)

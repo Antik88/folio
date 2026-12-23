@@ -113,10 +113,11 @@ public sealed class Screen
             if (w == 0)
             {
                 // combining mark: join the previous cell
-                if (x > 0 && x - 1 < Cols && r.Value >= 0x20)
+                if (x > 0 && x - 1 < Cols && r.Value >= 0x20 && r.Value != Layout.SoftHyphen)
                 {
                     ref var prev = ref _back[y * Cols + x - 1];
-                    if (prev.Ch.Length > 0) prev.Ch += r.ToString();
+                    // compose: terminals draw "ў" better than "у" + breve
+                    if (prev.Ch.Length > 0) prev.Ch = (prev.Ch + r).Normalize();
                 }
                 continue;
             }

@@ -1,0 +1,92 @@
+using Folio.Formats;
+using Folio.Reading;
+using Folio.Text;
+
+namespace Folio.Tests;
+
+public class ImageTests
+{
+    [Theory]
+    [InlineData(800, 600, 80, 40, 80, 30)]  // as wide as the text
+    [InlineData(600, 6000, 80, 20, 4, 20)]  // no higher than the page
+    [InlineData(20, 10, 80, 40, 20, 5)]     // a small image is not enlarged
+    [InlineData(1, 1, 80, 40, 1, 1)]
+    [InlineData(5000, 1, 80, 40, 80, 1)]
+    [InlineData(0, 0, 80, 40, 0, 0)]
+    public void Image_size_in_cells(int w, int h, int maxCols, int maxRows, int cols, int rows) =>
+        Assert.Equal((cols, rows), InlineImages.Fit(w, h, maxCols, maxRows));
+
+    const string Html = "<p>one</p><img src=\"a.png\" alt=\"A  red\ncat\"/><p>two</p>";
+
+    [Fact]
+    public void An_image_takes_its_rows_and_no_letters()
+    {
+        var doc = HtmlToDocument.Parse(Html);
+        var lay = Layout.Build(doc, 40, 3, imageCells: src => src == "a.png" ? (10, 4) : default);
+        var image = lay.Lines.Where(l => l.Kind == LineKind.Image).ToList();
+        Assert.Equal([0, 1, 2, 3], image.Select(l => l.ImageRow));
+        Assert.All(image, l => Assert.Equal(("a.png", 3, (10, 4)), (l.ImageSrc, l.Chapter, l.ImageCells)));
+        Assert.Equal(doc.Letters, lay.Lines.Sum(l => l.Letters));
+        Assert.Equal(6, doc.Letters);
+    }
+
+    [Fact]
+    public void Without_a_picture_there_is_one_row_with_the_alt_text()
+    {
+        var line = Assert.Single(Layout.Build(HtmlToDocument.Parse(Html), 40).Lines, l => l.Kind == LineKind.Image);
+        Assert.Equal("[IMAGE: A red cat]", line.Text.Trim());
+        line = Assert.Single(Layout.Build(HtmlToDocument.Parse(Html), 12).Lines, l => l.Kind == LineKind.Image);
+        Assert.True(TextWidth.Of(line.Text) <= 12);
+    }
+
+    [Fact]
+    public void Only_images_that_can_be_decoded_get_a_size()
+    {
+        var doc = HtmlToDocument.Parse(string.Concat(new[] { "ok.bmp", "huge.bmp", "a.svg", "a.webp", "none.png", "fails.png" }.Select(s => $"<img src=\"{s}\"/>")));
+        using var images = new InlineImages(new FakeBook());
+        images.Request([(0, doc)]);
+        Assert.True(SpinWait.SpinUntil(() => images.Cells(0, "ok.bmp", 80, 40) != default, 5000));
+        // the size queue is empty once every image was tried
+        Assert.True(SpinWait.SpinUntil(() => FakeBook.Asked.Count == 6, 5000));
+        Assert.Equal((8, 2), images.Cells(0, "ok.bmp", 80, 40));
+        foreach (var src in FakeBook.Asked.Where(s => s != "ok.bmp")) Assert.Equal((0, 0), images.Cells(0, src, 80, 40));
+    }
+
+    sealed class FakeBook : IEbook
+    {
+        public static readonly System.Collections.Concurrent.ConcurrentBag<string> Asked = new();
+        public string Path => "book.epub";
+        public BookMeta Meta => new();
+        public int ChapterCount => 1;
+        public IReadOnlyList<TocEntry> Toc => [];
+        public Document LoadChapter(int index) => new();
+        public byte[]? GetCover() => null;
+        public void Dispose() { }
+
+        public (string Name, byte[] Data)? GetImage(int chapter, string src)
+        {
+            Asked.Add(src);
+            return src switch
+            {
+                "ok.bmp" => (src, Bmp(8, 4)),
+                "huge.bmp" => (src, Bmp(8, 4, 20_000)), // only the header is huge
+                "a.svg" => (src, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"u8.ToArray()),
+                "a.webp" => (src, "RIFF\x10\0\0\0WEBPVP8 "u8.ToArray()),
+                "none.png" => null,
+                _ => throw new HttpRequestException("no connection"),
+            };
+        }
+
+        static byte[] Bmp(int w, int h, int times = 1)
+        {
+            using var ms = new MemoryStream();
+            using var b = new BinaryWriter(ms);
+            b.Write("BM"u8);
+            b.Write(54 + w * h * 3); b.Write(0); b.Write(54);
+            b.Write(40); b.Write(w * times); b.Write(h * times); b.Write((short)1); b.Write((short)24);
+            b.Write(new byte[24]);
+            b.Write(new byte[w * h * 3]);
+            return ms.ToArray();
+        }
+    }
+}

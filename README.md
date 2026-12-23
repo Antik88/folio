@@ -146,6 +146,7 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `ParagraphGap` | true | an empty line between paragraphs |
 | `ParagraphIndent` | 0 | spaces before the first line of a paragraph |
 | `HeadingAlign` | Center | `Center` or `Left` |
+| `ImagesInText` | true | images inside the text, off shows only `[IMAGE]` |
 | `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
 | `StartWithDoubleSpread` | false | start with two columns |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |

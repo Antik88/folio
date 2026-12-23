@@ -273,7 +273,7 @@ public static class HtmlToDocument
                     else if (name is "img" or "image")
                     {
                         var src = name == "img" ? t.Attr("src") : (t.Attr("href") ?? t.Attr("src"));
-                        if (!string.IsNullOrEmpty(src)) b.Image(Uri.UnescapeDataString(src));
+                        if (!string.IsNullOrEmpty(src)) b.Image(Uri.UnescapeDataString(src), t.Attr("alt"));
                     }
 
                     // void elements and <x/> close themselves

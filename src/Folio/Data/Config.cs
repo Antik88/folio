@@ -70,6 +70,8 @@ public sealed class ReaderSettings
     /// <summary>Empty columns at the left and right edge in the two-column view, and between the columns.</summary>
     public int SpreadMargin { get; set; } = 10;
     public int SpreadGap { get; set; } = 7;
+    /// <summary>Draw images inside the text; off shows only [IMAGE].</summary>
+    public bool ImagesInText { get; set; } = true;
     public bool SeamlessBetweenChapters { get; set; } = false;
     /// <summary>Lines of the old page that stay visible after a page turn.</summary>
     public int PageOverlap { get; set; } = 0;

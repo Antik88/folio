@@ -16,8 +16,16 @@ public sealed class EpubBook : HtmlEbook
     {
         Path = System.IO.Path.GetFullPath(path);
         _zip = ZipFile.OpenRead(Path);
-        _entries = Index(_zip);
-        Initialize();
+        try
+        {
+            _entries = Index(_zip);
+            Initialize();
+        }
+        catch
+        {
+            _zip.Dispose();
+            throw;
+        }
     }
 
     public override int ChapterCount => _chapters.Count;
@@ -107,8 +115,21 @@ public sealed class EpubBook : HtmlEbook
         }
         if (_chapters.Count == 0)
             throw new InvalidDataException("the book has no readable contents");
+        if (HasEncryptedChapters()) throw new BookException("DRM-protected book");
 
         Toc = ReadToc(pkg);
+    }
+
+    /// <summary>Only chapters matter: many readable books list obfuscated fonts in encryption.xml.</summary>
+    bool HasEncryptedChapters()
+    {
+        if (Read("META-INF/encryption.xml") is not { } bytes) return false;
+        XDocument xml;
+        try { xml = Ebooks.LoadXml(bytes); }
+        catch (System.Xml.XmlException) { return false; }
+        var chapters = _chapters.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return xml.Descendants().Where(e => e.Name.LocalName == "CipherReference")
+            .Any(e => (string?)e.Attribute("URI") is { } uri && chapters.Contains(Resolve("", uri)));
     }
 
     List<TocEntry> ReadToc(Package pkg)

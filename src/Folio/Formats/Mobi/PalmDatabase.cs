@@ -89,7 +89,7 @@ internal sealed class MobiHeader
     public Dictionary<int, List<byte[]>> Exth { get; } = new();
 
     public bool IsKf8 => HasMobi && (Start != 0 || Version == 8);
-    public Encoding Encoding => Codepage == 65001 ? Encoding.UTF8 : MobiEncodings.Cp1252;
+    public Encoding Encoding => Codepage == 65001 ? Encoding.UTF8 : MobiEncodings.Get(Codepage);
 
     public MobiHeader(PalmDatabase db, int start)
     {
@@ -216,23 +216,12 @@ internal sealed class MobiHeader
 
 internal static class MobiEncodings
 {
-    private static Encoding? _cp1252;
+    static MobiEncodings() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-    public static Encoding Cp1252
+    /// <summary>The book's own code page (1251 for Cyrillic books); 1252 when it is missing or unknown.</summary>
+    public static Encoding Get(int codepage)
     {
-        get
-        {
-            if (_cp1252 != null) return _cp1252;
-            try
-            {
-                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-                _cp1252 = Encoding.GetEncoding(1252);
-            }
-            catch (Exception)
-            {
-                _cp1252 = Encoding.Latin1;
-            }
-            return _cp1252;
-        }
+        try { return Encoding.GetEncoding(codepage > 0 ? codepage : 1252); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException) { return Encoding.GetEncoding(1252); }
     }
 }

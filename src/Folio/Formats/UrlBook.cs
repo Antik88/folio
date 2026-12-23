@@ -33,8 +33,10 @@ public sealed partial class UrlBook : IEbook
 
     public static UrlBook Open(string url)
     {
-        var bytes = Http.GetByteArrayAsync(url).GetAwaiter().GetResult();
-        return new UrlBook(url, Ebooks.DecodeMarkup(bytes));
+        using var response = Http.GetAsync(url).GetAwaiter().GetResult();
+        response.EnsureSuccessStatusCode();
+        var bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+        return new UrlBook(url, Ebooks.DecodeMarkup(bytes, response.Content.Headers.ContentType?.CharSet));
     }
 
     public Document LoadChapter(int index) => HtmlToDocument.Parse(_html);

@@ -213,4 +213,16 @@ public class TextTests
     public void List_items_may_omit_their_end_tag(string html) =>
         Assert.Equal([" 1. a", "    - b", "    - c", " 2. d", "end"],
             Layout.Build(HtmlToDocument.Parse(html), 40).Lines.Select(l => l.Text).Where(l => l.Length > 0).SkipLast(1));
+
+    [Fact]
+    public void Reader_settings_change_the_layout()
+    {
+        var doc = HtmlToDocument.Parse("<h1>Title</h1><p>First.</p><p>Second.</p><ul><li>item</li></ul>");
+        var set = new Folio.Data.ReaderSettings { ParagraphGap = false, ParagraphIndent = 3, HeadingAlign = Folio.Data.HeadingAlign.Left, ChapterEnd = "~" };
+        var book = Layout.Build(doc, 21, set: set);
+        Assert.Equal(["Title", "", "   First.", "   Second.", "", " - item", "", "          ~          "], book.Lines.Select(l => l.Text));
+        Assert.Equal(Layout.Build(doc, 21).Lines.Sum(l => l.Letters), book.Lines.Sum(l => l.Letters)); // the progress stays the same
+        set.ChapterEnd = "";
+        Assert.Equal("", Layout.Build(doc, 21, set: set).Lines[^1].Text.Trim());
+    }
 }

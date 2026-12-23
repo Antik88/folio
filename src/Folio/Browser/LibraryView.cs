@@ -101,7 +101,7 @@ public sealed class LibraryView
            q  ZZ             quit
 
          Keys follow the physical keyboard, so they work with a Russian or Belarusian layout too.
-         Colours, keys, goals: theme.json, keys.json, tracker.json, config.json (folio --config).
+         Settings: config.json, reader.json, theme.json, keys.json, tracker.json (folio --config).
         """;
 
     readonly Terminal _term;

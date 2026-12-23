@@ -19,7 +19,7 @@ public sealed class ReaderView
 
     readonly Terminal _term;
     readonly Screen _scr;
-    readonly Settings _set;
+    readonly ReaderSettings _set;
     readonly Keymap _km;
     readonly Lib _lib;
     readonly IEbook _book;
@@ -79,7 +79,7 @@ public sealed class ReaderView
     {
         _term = term;
         _scr = scr;
-        _set = cfg.Setting;
+        _set = cfg.Reader;
         _km = cfg.Keys;
         _themes = cfg.Theme;
         _idleSeconds = cfg.Tracker.IdleMinutes * 60.0;
@@ -100,6 +100,8 @@ public sealed class ReaderView
     int Cols => _scr.Cols;
     int TextRows => Math.Max(1, _scr.Rows - 1);
     int Page => TextRows * _spread;
+    /// <summary>Rows of a page turn. Reading aloud must not repeat lines.</summary>
+    int Step => _speaking ? Page : Math.Max(1, Page - Math.Max(0, _set.PageOverlap));
 
     // ---------------------------------------------------------------- data
     Document Doc(int i)
@@ -144,7 +146,7 @@ public sealed class ReaderView
             {
                 if (Volatile.Read(ref _docs[i]) == null) Loader($"loading contents ({i + 1}/{_docs.Length})");
                 _chapterStart[i] = lines.Count;
-                var lay = Layout.Build(Doc(i), width, i);
+                var lay = Layout.Build(Doc(i), width, i, _set);
                 foreach (var (id, r) in lay.Anchors) _anchors[(i, id)] = lines.Count + r;
                 lines.AddRange(lay.Lines);
             }
@@ -156,7 +158,7 @@ public sealed class ReaderView
         {
             if (_viewWidth == width && _viewChapter == chapter) return;
             if (Volatile.Read(ref _docs[chapter]) == null) Loader("loading contents");
-            var lay = Layout.Build(Doc(chapter), width, chapter);
+            var lay = Layout.Build(Doc(chapter), width, chapter, _set);
             _lines = lay.Lines;
             _anchors.Clear();
             foreach (var (id, r) in lay.Anchors) _anchors[(chapter, id)] = r;
@@ -243,7 +245,7 @@ public sealed class ReaderView
         _width = _singleWidth;
         if (_spread == 2 && !SetSpread(2)) _spread = 1;
         if (saved != null && saved.Chapter < _docs.Length)
-            Go(saved.Chapter, saved.Row, saved.TextWidth == _width ? null : saved.RelPctg);
+            Go(saved.Chapter, saved.Row, rel: saved.RelPctg); // not the row: the layout settings may have changed
         else
             Go(0);
 
@@ -366,7 +368,7 @@ public sealed class ReaderView
         {
             for (int i = 0; i < count; i++)
             {
-                if (_lines.Count - _row > Page) _row += Page;
+                if (_lines.Count - _row > Page) _row += Step;
                 else if (!_seamless && _chapter < last) { Go(_chapter + 1); SaveQuietly(); }
                 else break;
             }
@@ -379,10 +381,10 @@ public sealed class ReaderView
                 {
                     // land on the last full page of the previous chapter, aligned like epy
                     Go(_chapter - 1);
-                    _row = Page * ((_lines.Count - 1) / Page);
+                    _row = Step * ((Math.Max(0, _lines.Count - Page) + Step - 1) / Step);
                     SaveQuietly();
                 }
-                else if (_row >= Page) _row -= Page;
+                else if (_row >= Step) _row -= Step;
                 else { _row = 0; break; }
             }
         }
@@ -416,7 +418,8 @@ public sealed class ReaderView
         else if (_km.Is("SetWidth", k))
         {
             if (_spread != 1) return null;
-            if (!hadCount) SetWidth(_singleWidth != 80 && Cols - 4 >= 80 ? 80 : Cols - 4);
+            int usual = Math.Max(20, _set.DefaultTextWidth);
+            if (!hadCount) SetWidth(_singleWidth != usual && Cols - 4 >= usual ? usual : Cols - 4);
             else SetWidth(Math.Clamp(count, 20, Cols - 4));
         }
         else if (_km.Is("RegexSearch", k)) return StartSearch();
@@ -439,7 +442,7 @@ public sealed class ReaderView
         {
             var d = _term.ReadKey();
             if (d.IsDigit && _marks.TryGetValue(d.Name[0], out var m))
-                Go(m.Chapter, m.Row, m.TextWidth == _width ? null : m.RelPctg);
+                Go(m.Chapter, m.Row, rel: m.RelPctg);
         }
         else if (_km.Is("ShowHideProgress", k)) _showProgress = !_showProgress;
         else if (_km.Is("TTSToggle", k))
@@ -672,7 +675,7 @@ public sealed class ReaderView
             if (r.Chosen is { } i)
             {
                 var b = marks[i].State;
-                Go(b.Chapter, b.Row, b.TextWidth == _width ? null : b.RelPctg);
+                Go(b.Chapter, b.Row, rel: b.RelPctg);
                 SaveQuietly();
             }
             return null;

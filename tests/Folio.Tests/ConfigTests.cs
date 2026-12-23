@@ -43,7 +43,7 @@ public sealed class ConfigTests : IDisposable
         for (int i = 0; i < 2; i++) // the second start reads the new files
         {
             var cfg = Config.Load(_dir);
-            Assert.Equal(66, cfg.Setting.DefaultTextWidth);
+            Assert.Equal(66, cfg.Reader.DefaultTextWidth);
             Assert.Equal("dark", cfg.Theme.Start);
             Assert.Equal(250, cfg.Theme.Reader[1].Foreground.Value);
             Assert.Equal(3, cfg.Tracker.IdleMinutes);
@@ -52,7 +52,26 @@ public sealed class ConfigTests : IDisposable
         Assert.Equal(old, File.ReadAllText(File_("config.old.json")));
     }
 
+    [Fact]
+    public void Reader_settings_move_from_config_json_to_reader_json()
+    {
+        File.WriteAllText(File_("config.json"), """{ "DefaultTextWidth": 66, "SeamlessBetweenChapters": true, "TTSEngineArgs": ["-v"], "CoverHeight": 9 }""");
+        for (int i = 0; i < 2; i++)
+        {
+            var cfg = Config.Load(_dir);
+            Assert.Equal(66, cfg.Reader.DefaultTextWidth);
+            Assert.True(cfg.Reader.SeamlessBetweenChapters);
+            Assert.Equal(["-v"], cfg.Reader.TTSEngineArgs);
+            Assert.True(cfg.Reader.ParagraphGap);
+            Assert.Equal(9, cfg.Setting.CoverHeight);
+        }
+        Assert.DoesNotContain("DefaultTextWidth", File.ReadAllText(File_("config.json")));
+        Assert.Contains("\"HeadingAlign\": \"Center\"", File.ReadAllText(File_("reader.json")));
+    }
+
     [Theory]
+    [InlineData("reader.json", """{ "HeadingAlign": "middle" }""")]
+    [InlineData("config.json", """{ "DefaultTextWidth": "wide" }""")]
     [InlineData("theme.json", """{ "Library": { "Accent": "blue-ish" } }""")]
     [InlineData("config.json", "{ broken")]
     [InlineData("keys.json", """{ "Reader": 5 }""")]

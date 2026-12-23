@@ -132,24 +132,38 @@ and stops. It does not overwrite that file.
 A `config.json` from an older version is split into the new files automatically. The old file is kept as
 `config.old.json`.
 
-### `config.json`: general
+The reader settings of an older `config.json` move to `reader.json` automatically.
+
+### `reader.json`: the reader
 
 | Setting | Default | |
 | --- | --- | --- |
-| `DefaultTextWidth` | 80 | text width for a new book |
-| `SeamlessBetweenChapters` | false | the whole book as one continuous text |
+| `DefaultTextWidth` | 80 | text width for a new book, and for the `=` key |
+| `ParagraphGap` | true | an empty line between paragraphs |
+| `ParagraphIndent` | 0 | spaces before the first line of a paragraph |
+| `HeadingAlign` | Center | `Center` or `Left` |
+| `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
 | `StartWithDoubleSpread` | false | start with two columns |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
+| `SeamlessBetweenChapters` | false | the whole book as one continuous text |
+| `PageOverlap` | 0 | lines of the old page that stay visible after a page turn |
 | `ShowProgressIndicator` | true | percentage in the reader |
 | `AutosaveSeconds` | 30 | how often the position is saved while you read |
+| `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
+| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
+
+For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIndent": 3`.
+
+### `config.json`: library and terminal
+
+| Setting | Default | |
+| --- | --- | --- |
 | `LibraryFilter` | all | `all`, `reading`, `unread`, `finished` |
 | `LibrarySort` / `LibraryReverseSort` | recent / false | `recent`, `title`, `author`, `progress`, `added` |
 | `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
 | `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
 | `RescanOnStart` | true | look for new books in the watched folders |
 | `Colors256` | false | 256 colors instead of truecolor |
-| `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
-| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
 
 ### `theme.json`: colors
 

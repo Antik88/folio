@@ -47,8 +47,9 @@ public sealed class Layout
 
     public int Count => Lines.Count;
 
-    public static Layout Build(Document doc, int width, int chapter = 0)
+    public static Layout Build(Document doc, int width, int chapter = 0, Data.ReaderSettings? set = null)
     {
+        set ??= new();
         var lay = new Layout { Width = width };
         var blockRow = new int[doc.Blocks.Count + 1];
         bool lastBlank = true; // no blank line at the very top
@@ -88,7 +89,7 @@ public sealed class Layout
                 case BlockKind.Heading:
                     foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, "", ""))
                     {
-                        int pad = Math.Max(0, (width - TextWidth.Of(text)) / 2);
+                        int pad = set.HeadingAlign == Data.HeadingAlign.Left ? 0 : Math.Max(0, (width - TextWidth.Of(text)) / 2);
                         Add(new Line(new string(' ', pad) + text, Shift(styles, pad, text.Length), LineKind.Heading));
                     }
                     break;
@@ -111,6 +112,7 @@ public sealed class Layout
                         first = new string(' ', 3 * depth) + b.Prefix;
                         rest = new string(' ', first.Length);
                     }
+                    else first = new string(' ', Math.Clamp(set.ParagraphIndent, 0, width / 4));
                     int markerLetters = Document.CountLetters(first);
                     foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, first, rest))
                     {
@@ -120,13 +122,14 @@ public sealed class Layout
                     break;
                 }
             }
-            if (b.GapAfter) Add(Line.Empty);
+            bool tight = !set.ParagraphGap && b.Kind == BlockKind.Para && bi + 1 < doc.Blocks.Count && doc.Blocks[bi + 1].Kind == BlockKind.Para;
+            if (b.GapAfter && !tight) Add(Line.Empty);
         }
         blockRow[doc.Blocks.Count] = lay.Lines.Count;
 
         // chapter suffix, like epy
         if (lay.Lines.Count > 0 && lay.Lines[^1].Kind != LineKind.Blank) Add(Line.Empty);
-        Add(new Line(TextWidth.Center("***", width), null, LineKind.Decoration));
+        Add(new Line(TextWidth.Center(TextWidth.Fit(set.ChapterEnd ?? "", width, pad: false), width), null, LineKind.Decoration));
 
         foreach (var (id, bi) in doc.Anchors)
             lay.Anchors[id] = Math.Min(blockRow[Math.Min(bi, doc.Blocks.Count)], lay.Lines.Count - 1);

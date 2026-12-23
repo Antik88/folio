@@ -30,7 +30,7 @@ public static class Program
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
           folio -v, --version
 
-        Formats: epub, epub3, fb2, fb2.zip, mobi, azw, azw3, URL.
+        Formats: epub, fb2, fb2.zip, mobi, azw, azw3, pdf, docx, doc, md, txt, URL.
         Library keys: press ? in the library; reader keys: press ? in a book.
         Data and configuration: {0}
         """;
@@ -59,7 +59,7 @@ public static class Program
             return 1;
         }
 
-        using var lib = new Lib { FinishedThreshold = cfg.Tracker.FinishedThreshold, MinSessionSeconds = cfg.Tracker.MinSessionSeconds };
+        using var lib = new Lib { FinishedThreshold = cfg.Tracker.FinishedThreshold, MinSessionSeconds = cfg.Tracker.MinSessionSeconds, ScanIgnore = cfg.Setting.ScanIgnore ?? [] };
         string startMessage = "";
         if (lib.GetMeta("epy_imported") == null && AppPaths.EpyDir is { } epyDir && args.FirstOrDefault() != "--import-epy")
         {
@@ -147,7 +147,7 @@ public static class Program
             {
                 if (!Ebooks.IsSupported(a))
                 {
-                    Console.Error.WriteLine("ERROR: Format not supported. (Supported: epub, fb2, fb2.zip, mobi, azw, azw3)");
+                    Console.Error.WriteLine($"ERROR: Format not supported. (Supported: {Ebooks.SupportedList})");
                     return null;
                 }
                 return Path.GetFullPath(a);

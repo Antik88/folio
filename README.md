@@ -20,7 +20,21 @@ folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
 ```
 
-Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), URL. Folio parses everything
+Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), PDF, DOCX, DOC, Markdown, TXT, URL.
+
+* **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and
+  running titles. Columns, headings and lists are a guess, so a complex layout or a table can look wrong. The table of
+  contents is the outline of the PDF. A scan has no text, so folio shows its pages as images.
+* **DOCX**: headings, lists, tables (one line per row), bold / italic / underline, footnotes and images.
+* **DOC** (Word 97-2003): the text, the headings and the tables. Save the file as DOCX to get the rest.
+* **Markdown**: also tables, task lists and images from the same folder. Folio does not load images from the web.
+* **TXT**: UTF-8, UTF-16, Western European and Cyrillic (Windows-1251, KOI8-R, DOS 866). Lines cut at a fixed width
+  become paragraphs again, and lines such as "Chapter 1", "Kapitel 1" or "Глава 1" become headings.
+
+A scan of the watched folders skips Markdown and TXT, because most of these files are not books. Open one by its
+path (`folio notes.md`) and it goes into the library, or change `ScanIgnore` in `config.json`.
+
+PDF uses the PdfPig library and Markdown uses Markdig. Folio parses everything else
 with its own code: EPUB/FB2 — zip + XML, HTML — its own error-tolerant parser,
 MOBI/AZW3 — its own PalmDOC/HUFF-CDIC decoder and KF8 assembly (without KindleUnpack).
 Books with DRM do not open.
@@ -175,6 +189,7 @@ For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIn
 | `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
 | `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
 | `RescanOnStart` | true | look for new books in the watched folders |
+| `ScanIgnore` | txt, md, markdown | file types that a scan of the folders skips |
 | `Colors256` | false | 256 colors instead of truecolor |
 
 ### `theme.json`: colors

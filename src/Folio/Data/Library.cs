@@ -229,6 +229,9 @@ public sealed class Library : IDisposable
             ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), p.Length > 2 ? p[2..] : "")
             : p;
 
+    /// <summary>File types that a scan skips, such as "txt": a folder is full of notes and readme files.</summary>
+    public List<string> ScanIgnore { get; set; } = [];
+
     /// <summary>Ebook files in the watched folders (recursive, hidden folders skipped).</summary>
     public List<string> ScanTargets()
     {
@@ -243,7 +246,7 @@ public sealed class Library : IDisposable
                 try
                 {
                     foreach (var f in Directory.EnumerateFiles(dir))
-                        if (Ebooks.IsSupported(f)) found.Add(f);
+                        if (Ebooks.IsSupported(f) && !ScanIgnore.Any(x => f.EndsWith("." + x.TrimStart('.'), StringComparison.OrdinalIgnoreCase))) found.Add(f);
                     foreach (var d in Directory.EnumerateDirectories(dir))
                         if (!System.IO.Path.GetFileName(d).StartsWith('.')) stack.Push(d);
                 }

@@ -25,7 +25,10 @@ public interface IEbook : IDisposable
 
 public static partial class Ebooks
 {
-    public static readonly string[] Extensions = [".epub", ".epub3", ".fb2", ".fb2.zip", ".mobi", ".azw", ".azw3"];
+    public static readonly string[] Extensions = [".epub", ".epub3", ".fb2", ".fb2.zip", ".mobi", ".azw", ".azw3",
+        ".pdf", ".docx", ".doc", ".md", ".markdown", ".txt"];
+
+    public static string SupportedList => string.Join(", ", Extensions.Select(e => e[1..]));
 
     public static bool IsUrl(string s) =>
         Uri.TryCreate(s, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
@@ -56,15 +59,17 @@ public static partial class Ebooks
             if (low.EndsWith(".epub") || low.EndsWith(".epub3")) return new EpubBook(path);
             if (low.EndsWith(".fb2") || low.EndsWith(".fb2.zip")) return new Fb2Book(path);
             if (low.EndsWith(".mobi") || low.EndsWith(".azw") || low.EndsWith(".azw3")) return new MobiBook(path);
+            if (low.EndsWith(".pdf")) return new PdfBook(path);
+            if (IsSupported(low)) return new TextBook(path);
         }
         catch (BookException) { throw; }
         catch (Exception e) when (e is IOException or InvalidDataException or XmlException or UnauthorizedAccessException
                                       or NotSupportedException or FormatException or HttpRequestException or TaskCanceledException
-                                      or KeyNotFoundException or NullReferenceException or IndexOutOfRangeException or ArgumentException)
+                                      or KeyNotFoundException or NullReferenceException or IndexOutOfRangeException or ArgumentException or OverflowException)
         {
             throw new BookException("Badly-structured ebook: " + e.Message, e);
         }
-        throw new BookException("Format not supported (supported: epub, fb2, fb2.zip, mobi, azw, azw3, URL)");
+        throw new BookException($"Format not supported (supported: {SupportedList}, URL)");
     }
 
     /// <summary>(title, author) without parsing the whole book; (null, null) when unreadable.</summary>
@@ -77,6 +82,8 @@ public static partial class Ebooks
             if (low.EndsWith(".epub") || low.EndsWith(".epub3")) meta = EpubBook.ReadMeta(path);
             else if (low.EndsWith(".fb2") || low.EndsWith(".fb2.zip")) meta = Fb2Book.ReadMeta(path);
             else if (low.EndsWith(".mobi") || low.EndsWith(".azw") || low.EndsWith(".azw3")) meta = Mobi.MobiDocument.Load(path).Meta;
+            else if (low.EndsWith(".pdf")) meta = PdfBook.ReadMeta(path);
+            else if (IsSupported(low) && !low.EndsWith(".txt")) meta = new TextBook(path).Meta;
             if (meta == null) return (null, null);
             return (Clean(meta.Title), Clean(meta.Creator));
         }

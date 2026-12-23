@@ -100,6 +100,8 @@ public sealed class Settings
     public int DetailsWidth { get; set; } = 42;
     /// <summary>Look for new books in the watched folders at start.</summary>
     public bool RescanOnStart { get; set; } = true;
+    /// <summary>File types to skip in the watched folders; these files still open by their path.</summary>
+    public List<string> ScanIgnore { get; set; } = ["txt", "md", "markdown"];
     /// <summary>Book covers in the details panel.</summary>
     public bool Covers { get; set; } = true;
     public int CoverHeight { get; set; } = 16;

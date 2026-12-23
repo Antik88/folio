@@ -225,4 +225,39 @@ public class TextTests
         set.ChapterEnd = "";
         Assert.Equal("", Layout.Build(doc, 21, set: set).Lines[^1].Text.Trim());
     }
+
+    [Fact]
+    public void A_code_block_is_a_panel_with_padding_that_is_not_text()
+    {
+        const string html = "<p>a</p><pre><code>if (x)\n\n  0123456789abcdef</code></pre><p>b</p>";
+        var panel = Lay(html, 20).SkipWhile(l => !l.Code).TakeWhile(l => l.Code).ToList();
+        Assert.Equal(["", "   if (x)", "   ", "     0123456789ab", "   cdef", ""], panel.Select(l => l.Text));
+        Assert.Equal([false, false, false, false, true, false], panel.Select(l => l.Continues));
+        Assert.All(panel, l => Assert.True(TextWidth.Of(l.Text) <= 20 - Layout.CodePad));
+        Assert.Equal(["a", "", "", "b"], Lay(html, 20).Where(l => !l.Code).Select(l => l.Text).Take(4));
+
+        var doc = HtmlToDocument.Parse(html);
+        Assert.Equal(doc.Letters, Layout.Build(doc, 20).Lines.Sum(l => l.Letters));
+        Assert.All([panel[0], panel[^1]], l => Assert.Equal(LineKind.Decoration, l.Kind)); // read-aloud skips these
+    }
+
+    [Theory]
+    [InlineData("<pre>one<br/>two<br/><br/>three</pre>", new[] { "", "   one", "   two", "   ", "   three", "" })]
+    [InlineData("<pre><div>one</div><div>two</div></pre>", new[] { "", "   one", "   two", "" })]
+    public void Tags_for_the_lines_of_a_code_block_do_not_split_it(string html, string[] expected) =>
+        Assert.Equal(expected, Lay(html).TakeWhile(l => l.Code).Select(l => l.Text));
+
+    [Theory]
+    [InlineData("code")]
+    [InlineData("kbd")]
+    [InlineData("samp")]
+    [InlineData("tt")]
+    public void Inline_code_has_a_style_and_no_extra_spaces(string tag)
+    {
+        var l = Lay($"<p>the <b><{tag}>signal</{tag}></b> function</p>")[0];
+        Assert.Equal("the signal function", l.Text);
+        Assert.False(l.Code);
+        Assert.Equal("signal", string.Concat(l.Text.Where((_, i) => l.StyleAt(i) == (TextStyle.Bold | TextStyle.Code))));
+        Assert.Equal(6, l.Styles!.Count(s => (s & TextStyle.Code) != 0));
+    }
 }

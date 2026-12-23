@@ -94,4 +94,27 @@ public sealed class ConfigTests : IDisposable
         Assert.Equal("l", map.Translate("l"));
         Assert.Equal("<Enter>", map.Translate("<Enter>"));
     }
+
+    [Fact]
+    public void Themes_without_a_code_color_get_one_that_fits()
+    {
+        File.WriteAllText(File_("theme.json"), """{ "Reader": [ { "Name": "default" }, { "Name": "dark", "Background": 235, "Foreground": 252 }, { "Name": "sepia", "Background": "#f4ecd8" }, { "Name": "own", "Code": 17 }, { "Name": "off", "Code": "default" } ] }""");
+        for (int i = 0; i < 2; i++) // the second start reads the values that the first one wrote
+        {
+            var t = Config.Load(_dir).Theme.Reader;
+            Assert.Equal([Style.Rgb(59, 59, 59), Style.Rgb(59, 59, 59), Style.Rgb(220, 213, 195), 17, -1], t.Select(x => x.Code.Value));
+            Assert.Equal([252, 252, 238, 252, -1], t.Select(x => x.CodeForeground())); // readable on the panel
+        }
+        Assert.Contains("\"Code\": \"#3b3b3b\"", File.ReadAllText(File_("theme.json")));
+    }
+
+    [Theory]
+    [InlineData(0, 0x000000)]
+    [InlineData(7, 0xC0C0C0)]
+    [InlineData(8, 0x808080)]
+    [InlineData(9, 0xFF0000)]
+    [InlineData(67, 0x5F87AF)]
+    [InlineData(253, 0xDADADA)]
+    public void Palette_colors_have_an_rgb_value(int color, int rgb) =>
+        Assert.Equal((rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF), Style.ToRgb(color));
 }

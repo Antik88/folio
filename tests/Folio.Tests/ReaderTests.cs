@@ -40,4 +40,15 @@ public class ReaderTests
     [InlineData("", "")]
     [InlineData("'; calc", "")] // goes into a PowerShell script
     public void Speech_language(string tag, string expected) => Assert.Equal(expected, Speaker.TwoLetter(tag));
+
+    [Theory]
+    [InlineData("89abcd")]
+    [InlineData("7 9")] // the second row starts with a space of the code
+    public void Search_finds_text_over_a_wrapped_code_line(string find)
+    {
+        var html = find == "7 9" ? "<pre>abcdefghijklm7 9</pre>" : "<pre>  0123456789abcdef</pre>";
+        var hit = Assert.Single(Find(html, find, 20));
+        Assert.Equal(2, hit.Parts.Count);
+        Assert.Equal(Layout.CodePad, hit.Parts[1].Col);
+    }
 }

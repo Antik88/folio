@@ -979,6 +979,8 @@ public sealed class ReaderView
         var line = _lines[idx];
         string text = line.Text;
         bool drawn = line.ImageCells.Rows > 0 && _images!.DrawRow(_scr, y, x + (_width - line.ImageCells.Cols) / 2, line);
+        var panel = new Style(Bg: line.Code ? _themes.Reader[_theme].Code.Value : -1);
+        if (line.Code) _scr.Fill(y, x, _width, panel);
         if (text.Length == 0) return;
 
         // search hits on this line: (start, end, current)
@@ -1009,7 +1011,7 @@ public sealed class ReaderView
             }
         }
         if (underlineRow && col < x + _width)
-            _scr.Put(y, col, new string(' ', x + _width - col), new Style(Attr: Attr.Underline));
+            _scr.Put(y, col, new string(' ', x + _width - col), panel.With(Attr.Underline));
     }
 
     Style StyleAt(Line line, int i, List<(int s, int e, bool cur)>? hits, bool underline)
@@ -1022,6 +1024,9 @@ public sealed class ReaderView
         if (hits != null)
             foreach (var (s, e, cur) in hits)
                 if (i >= s && i < e) a |= cur ? Attr.Reverse : Attr.Underline;
-        return new Style(line.Kind == LineKind.Heading ? _themes.Reader[_theme].Heading.Value : -1, Attr: a);
+        var theme = _themes.Reader[_theme];
+        int fg = line.Kind == LineKind.Heading ? theme.Heading.Value : -1;
+        if (!line.Code && (ts & TextStyle.Code) == 0) return new Style(fg, Attr: a);
+        return new Style(fg == -1 ? theme.CodeForeground() : fg, theme.Code.Value, a);
     }
 }

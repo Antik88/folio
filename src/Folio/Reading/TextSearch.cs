@@ -27,10 +27,11 @@ public static class TextSearch
             do
             {
                 var s = lines[r].Text;
-                int lead = s.Length - s.TrimStart(' ').Length; // indentation is not part of the text
+                bool goesOn = lines[r].Continues;
+                int lead = goesOn ? Layout.CodePad : s.Length - s.TrimStart(' ').Length; // indentation is not part of the text
                 bool split = s.EndsWith(Layout.SoftBreak, StringComparison.Ordinal);
                 int len = s.Length - lead - (split ? 2 : 0); // the dash of a split word is not text either
-                if (text.Length > 0 && !joined && !SplitAtHyphen(text, s, lead)) text.Append(' ');
+                if (text.Length > 0 && !joined && !goesOn && !SplitAtHyphen(text, s, lead)) text.Append(' ');
                 segs.Add((text.Length, r, lead, len));
                 text.Append(s, lead, len);
                 joined = split;

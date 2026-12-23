@@ -38,6 +38,25 @@ public readonly record struct Style
     public static int Rgb(int r, int g, int b) => RgbFlag | (r << 16) | (g << 8) | b;
     public static readonly Style Default = new();
 
+    /// <summary>The usual RGB value of a colour; terminals may show 0..15 differently.</summary>
+    public static (int R, int G, int B) ToRgb(int c)
+    {
+        if ((c & RgbFlag) != 0) return ((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+        if (c >= 232) return (8 + 10 * (c - 232), 8 + 10 * (c - 232), 8 + 10 * (c - 232));
+        if (c >= 16) return (Screen.Cube[(c - 16) / 36], Screen.Cube[(c - 16) / 6 % 6], Screen.Cube[(c - 16) % 6]);
+        if (c == 7) return (192, 192, 192);
+        int on = c < 8 ? 128 : 255, off = c == 8 ? 128 : 0;
+        return ((c & 1) != 0 ? on : off, (c & 2) != 0 ? on : off, (c & 4) != 0 ? on : off);
+    }
+
+    /// <summary>False for the terminal default.</summary>
+    public static bool IsLight(int c)
+    {
+        if (c < 0) return false;
+        var (r, g, b) = ToRgb(c);
+        return r * 299 + g * 587 + b * 114 > 127_500;
+    }
+
     public Style With(Attr a) => this with { Attr = Attr | a };
     public Style Fore(int fg) => this with { Fg = fg };
 }
@@ -294,7 +313,7 @@ public sealed class Screen
         else sb.Append(fg ? ";38;5;" : ";48;5;").Append(c);
     }
 
-    static readonly int[] Cube = [0, 95, 135, 175, 215, 255];
+    internal static readonly int[] Cube = [0, 95, 135, 175, 215, 255];
 
     public static int To256(int r, int g, int b)
     {

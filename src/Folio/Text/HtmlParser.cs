@@ -186,7 +186,7 @@ public static class HtmlToDocument
     public static Document Parse(string html)
     {
         var b = new DocumentBuilder();
-        int hidden = 0, heading = 0, indent = 0, nav = 0, quotes = 0, pre = 0, bold = 0, italic = 0, underline = 0;
+        int hidden = 0, heading = 0, indent = 0, nav = 0, quotes = 0, pre = 0, bold = 0, italic = 0, underline = 0, code = 0;
         var supStack = new Stack<(int start, bool sup)>();
         var lists = new Stack<(int? next, int outer)>(); // open lists: next number (null = <ul>), items open around the list
         var items = new Stack<string?>(); // marker of each open <li>; null = dash
@@ -211,6 +211,7 @@ public static class HtmlToDocument
             if (bold > 0 || heading > 0) s |= TextStyle.Bold;
             if (italic > 0) s |= TextStyle.Italic;
             if (underline > 0) s |= TextStyle.Underline;
+            if (code > 0) s |= TextStyle.Code;
             b.Style = s;
             b.Preformatted = pre > 0;
         }
@@ -237,7 +238,7 @@ public static class HtmlToDocument
                     if (hidden > 0) break;
 
                     bool isHeading = name.Length == 2 && name[0] == 'h' && name[1] is >= '1' and <= '6';
-                    if (BlockTags.Contains(name)) b.Break();
+                    if (BlockTags.Contains(name)) BreakBlock(name);
 
                     if (isHeading) heading++;
                     else if (name is "blockquote" or "dd" or "dt") indent++;
@@ -264,6 +265,8 @@ public static class HtmlToDocument
                     else if (name is "b" or "strong") bold++;
                     else if (name is "i" or "em" or "cite" or "dfn" or "var") italic++;
                     else if (name == "u" || name == "ins") underline++;
+                    else if (name is "code" or "kbd" or "samp" or "tt") code++;
+                    else if (name == "br" && pre > 0) b.Text("\n");
                     else if (name == "br") b.Break(gapAfter: false);
                     else if (name is "td" or "th")
                     {
@@ -304,10 +307,17 @@ public static class HtmlToDocument
             while (items.Count > keep) items.Pop();
         }
 
+        // a tag for each line of a <pre> does not cut it into several blocks
+        void BreakBlock(string name)
+        {
+            if (pre == 0 || name == "pre") b.Break();
+            else if (b.HasText && b.TextFrom(b.Length - 1) != "\n") b.Text("\n");
+        }
+
         void CloseTag(string name)
         {
             bool isHeading = name.Length == 2 && name[0] == 'h' && name[1] is >= '1' and <= '6';
-            if (BlockTags.Contains(name)) b.Break();
+            if (BlockTags.Contains(name)) BreakBlock(name);
             if (isHeading) heading = Math.Max(0, heading - 1);
             else if (name is "blockquote" or "dd" or "dt") indent = Math.Max(0, indent - 1);
             else if (name == "q")
@@ -325,6 +335,7 @@ public static class HtmlToDocument
             else if (name is "b" or "strong") bold = Math.Max(0, bold - 1);
             else if (name is "i" or "em" or "cite" or "dfn" or "var") italic = Math.Max(0, italic - 1);
             else if (name == "u" || name == "ins") underline = Math.Max(0, underline - 1);
+            else if (name is "code" or "kbd" or "samp" or "tt") code = Math.Max(0, code - 1);
             else if (name is "sup" or "sub")
             {
                 if (supStack.Count > 0)

@@ -9,6 +9,7 @@ public enum TextStyle : byte
     Bold = 1,
     Italic = 2,
     Underline = 4,
+    Code = 8,
 }
 
 public enum BlockKind
@@ -17,7 +18,7 @@ public enum BlockKind
     Heading,  // centred, bold
     Indent,   // blockquote, epigraph, verse...
     Bullet,   // list item: " - " first line
-    Pre,      // preformatted: line breaks kept, no word wrap
+    Pre,      // preformatted: line breaks kept, no word wrap, drawn as a panel
     Image,    // [IMAGE] placeholder
     Blank,    // an explicit empty line
     Rule,     // a scene break (<hr>)

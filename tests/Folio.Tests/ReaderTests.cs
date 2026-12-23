@@ -27,6 +27,19 @@ public class ReaderTests
     }
 
     [Theory]
+    [InlineData(0, 0)]
+    [InlineData(30, 0)]  // the first page ends here
+    [InlineData(40, 1)]
+    [InlineData(65, 4)]  // inside a line: the line belongs to the page
+    [InlineData(100, 6)] // the last page is full
+    [InlineData(999, 6)]
+    public void Page_that_reached_the_total(long letters, int row)
+    {
+        var prefix = Enumerable.Range(0, 11).Select(i => i * 10L).ToArray(); // 10 lines with 10 letters
+        Assert.Equal(row, ReaderView.PageTop(prefix, letters, page: 4));
+    }
+
+    [Theory]
     [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, ".jpg")]
     [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, ".png")]
     [InlineData(new byte[] { (byte)'M', (byte)'Z', 0x90, 0 }, null)]           // a program

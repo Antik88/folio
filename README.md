@@ -112,6 +112,7 @@ The library and the tracker show the total. If the margin is too narrow, only th
 Commands are bound to physical keys, so they also work with a Russian or Belarusian keyboard layout.
 
 Folio saves the position while you read, so a closed window or a crash does not lose it.
+A book opens at its `total`. A finished book opens at the last position, so you can read it again.
 
 ## Covers
 

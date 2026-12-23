@@ -266,6 +266,26 @@ public sealed class ReaderView
         return Math.Min(1, (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters); // a split word adds a "-"
     }
 
+    /// <summary>Show the page that reached <paramref name="total"/>: the inverse of <see cref="Progress"/>.</summary>
+    void GoToTotal(double total)
+    {
+        Loader("loading contents");
+        try { _counting.Wait(TimeSpan.FromSeconds(30)); } catch (AggregateException) { }
+        if (Volatile.Read(ref _cumLetters) is not { } cum) return;
+        long letters = (long)Math.Round(total * _totalLetters);
+        Go(Array.FindIndex(cum, c => c >= letters) - 1);
+        _row = ViewRow(SavedRow(PageTop(_prefix, letters - cum[_firstChapter], Page)));
+        _progressAtStart = total; // the skipped part was not read in this session
+    }
+
+    /// <summary>Top row of the page whose end is the first to have <paramref name="letters"/> letters before it.</summary>
+    public static int PageTop(long[] prefix, long letters, int page)
+    {
+        int upto = Array.FindIndex(prefix, p => p >= letters);
+        if (upto < 0) upto = prefix.Length - 1;
+        return Math.Max(0, Math.Min(upto - (page - 1), prefix.Length - 1 - page));
+    }
+
     void Save()
     {
         if (_lines.Count == 0) return;
@@ -287,6 +307,8 @@ public sealed class ReaderView
             Go(saved.Chapter, saved.Row, rel: saved.RelPctg); // the row is only a fallback: the layout settings may have changed
         else
             Go(0);
+        // a finished book has nothing left to read at its total, so reading it again continues at the last position
+        if (_total is { } total && total > (_progressAtStart ?? 0) && total < _lib.FinishedThreshold) GoToTotal(total);
 
         _savedState = State();
         try

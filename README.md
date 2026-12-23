@@ -1,28 +1,31 @@
 # folio
 
-Терминальная читалка электронных книг с библиотекой и учётом чтения, на .NET 10.
-Своя замена связки `epy` + `epyl`: те же клавиши и тот же интерфейс, но одно
-приложение — библиотека и ридер работают в одном процессе, без curses и Python.
+A terminal ebook reader with a library and reading tracking, on .NET 10.
+It is a replacement for the `epy` + `epyl` pair: the same keys and the same interface, but
+one application. The library and the reader run in one process, without curses or Python.
 
 ```
-folio                 библиотека
-folio PATH            прочитать книгу (она добавится в библиотеку), потом библиотека
-folio URL             прочитать веб-страницу
-folio 3               книга №3 из истории чтения (folio -r)
-folio чапаев          книга из истории, лучше всего совпадающая с шаблоном
-folio --add D:\Books  следить за папкой (рекурсивно)
-folio --folders       список папок
-folio -r              история чтения
-folio -d PATH         вывести текст книги
-folio --import-epy    ещё раз забрать прогресс из epy / epyl
+folio                 library
+folio PATH            read a book (it is added to the library), then the library
+folio URL             read a web page
+folio 3               book no. 3 from the reading history (folio -r)
+folio chapaev         the book from the history that best matches the pattern
+folio --add D:\Books  watch a folder (recursively)
+folio --folders       list of folders
+folio -r              reading history
+folio -d PATH         print the text of a book
+folio --tracker       print the reading tracker
+folio --export FILE   write all reading sessions to a CSV file
+folio --config        list the configuration files
+folio --import-epy    bring over the progress from epy / epyl again
 ```
 
-Форматы: EPUB (2 и 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), URL. Всё разбирается
-своим кодом: EPUB/FB2 — zip + XML, HTML — собственный терпимый к ошибкам парсер,
-MOBI/AZW3 — собственный декодер PalmDOC/HUFF-CDIC и сборка KF8 (без KindleUnpack).
-Книги с DRM не открываются.
+Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), URL. Folio parses everything
+with its own code: EPUB/FB2 — zip + XML, HTML — its own error-tolerant parser,
+MOBI/AZW3 — its own PalmDOC/HUFF-CDIC decoder and KF8 assembly (without KindleUnpack).
+Books with DRM do not open.
 
-## Установка
+## Installation
 
 ```
 cd src\Folio
@@ -31,116 +34,176 @@ dotnet tool install -g Folio.Reader --add-source ..\..\nupkg
 folio
 ```
 
-Обновление: `dotnet tool update -g Folio.Reader --add-source ..\..\nupkg` (после
-повышения `<Version>` в `Folio.csproj`). Удаление: `dotnet tool uninstall -g Folio.Reader`.
+Update: `dotnet tool update -g Folio.Reader --add-source ..\..\nupkg` (after you
+increase `<Version>` in `Folio.csproj`). Uninstall: `dotnet tool uninstall -g Folio.Reader`.
 
-Либо самодостаточный exe без установленного .NET:
+Or a self-contained exe that does not need .NET installed:
 `dotnet publish src\Folio -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`.
 
-## Переход с epy / epyl
+## Moving from epy / epyl
 
-При первом запуске folio сам забирает из `~/.epy`:
+On the first start, folio automatically takes the following from `~/.epy`:
 
-* из `states.db` (epy) — историю, прогресс, позиции в книгах и закладки;
-* из `library.db` (epyl) — папки, отметки «прочитано/не прочитано», скрытые книги и сессии чтения;
-* из `configuration.json` — настройки и раскладку клавиш.
+* from `states.db` (epy) — history, progress, positions in books and bookmarks;
+* from `library.db` (epyl) — folders, read/unread marks, hidden books and reading sessions;
+* from `configuration.json` — settings and key bindings.
 
-Файлы epy только читаются, epy продолжает работать как раньше. Позиции переносятся
-в относительном виде (процент главы), потому что текст переносится по строкам
-немного иначе, чем в epy.
+Folio only reads the epy files, and epy continues to work as before. Positions are transferred
+in relative form (percentage of the chapter), because the text wraps into lines
+a little differently than in epy.
 
-## Библиотека (`?` внутри)
+## Library (`?` inside)
 
-| Клавиши | Действие |
+| Keys | Action |
 | --- | --- |
-| `j` `k` (со счётчиком, `5j`) | вниз / вверх |
-| `gg` `G` `12G` | первая / последняя / книга 12 |
-| `Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b` | полстраницы / страница |
-| `H` `M` `L` | верх / середина / низ экрана |
-| `l` `o` `Enter` | открыть |
-| `/` `n` `N` `Esc` | живой поиск, следующее, предыдущее, сброс |
-| `f` / `Tab` | фильтр: все → читаю → не начато → прочитано |
-| `s` / `S` | сортировка (недавние, название, автор, прогресс, добавлены) / обратный порядок |
-| `i` | панель подробностей |
-| `c` | обложки вкл / выкл |
-| `t` | статистика за 14 дней |
-| `m` / `U` | прочитано / не прочитано |
-| `R` | сбросить прогресс (с подтверждением) |
-| `dd` / `u` | убрать из списка (прогресс сохраняется) / вернуть |
-| `a` / `r` | добавить папку / пересканировать |
-| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` |
-| `q` `ZZ` | выход |
+| `j` `k` (with a count, `5j`) | down / up |
+| `gg` `G` `12G` | first / last / book 12 |
+| `Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b` | half a page / a page |
+| `H` `M` `L` | top / middle / bottom of the screen |
+| `l` `o` `Enter` | open |
+| `/` `n` `N` `Esc` | live search, next, previous, clear |
+| `f` / `Tab` | filter: all → reading → unread → finished |
+| `s` / `S` | sort (recent, title, author, progress, added) / reverse order |
+| `i` | details panel |
+| `c` | covers on / off |
+| `t` | reading tracker: goal, streak, calendar, totals |
+| `m` / `U` | finished / unread |
+| `R` | reset progress (with confirmation; bookmarks and sessions stay) |
+| `dd` / `u` | remove from the list (progress is kept) / restore |
+| `a` / `r` | add a folder / rescan |
+| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` |
+| `q` `ZZ` | quit |
 
-## Ридер (`?` внутри)
+## Reader (`?` inside)
 
-Клавиши как в epy: `j`/`k` строка, `h`/`l`/пробел/стрелки страница, `Ctrl-d`/`Ctrl-u`
-полэкрана, `H`/`L` предыдущая/следующая глава, `g`/`G` начало/конец главы, `t`
-оглавление, `/` поиск по регулярному выражению (`n`/`N` дальше по книге), `b`/`B`
-закладки, `m`+цифра / `` ` ``+цифра метка / переход, `+`/`-`/`=` ширина текста
-(`60=` — ровно 60), `D` две колонки, `c` цветовая тема (`0c` `1c` `2c`), `s` процент,
-`o` открыть картинку, `d` словарь (sdcv/dict/wkdict), `!` чтение вслух, `M` метаданные,
-`q`/`Esc`/`R` назад в библиотеку. Перед командами можно ставить счётчик (`5j`, `3l`).
+The keys are the same as in epy: `j`/`k` line, `h`/`l`/space/arrows page, `Ctrl-d`/`Ctrl-u`
+half a screen, `H`/`L` previous/next chapter, `g`/`G` start/end of the chapter, `t`
+table of contents, `/` regular expression search (`n`/`N` continue through the book), `b`/`B`
+bookmarks, `m`+digit / `` ` ``+digit set a mark / jump to it, `+`/`-`/`=` text width
+(`60=` — exactly 60), `D` two columns, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` percentage,
+`o` open an image, `d` dictionary (sdcv/dict/wkdict), `!` read aloud, `M` metadata,
+`q`/`Esc`/`R` back to the library. You can put a count before a command (`5j`, `3l`).
 
-Команды привязаны к физическим клавишам, поэтому работают и в русской раскладке.
+Commands are bound to physical keys, so they also work with a Russian or Belarusian keyboard layout.
 
-## Обложки
+Folio saves the position while you read, so a closed window or a crash does not lose it.
 
-Панель подробностей показывает обложку полублоками `▀` в 24-битном цвете (два пикселя
-на символ), так что не нужны графические протоколы: работает в Windows Terminal,
-conhost, Alacritty, внутри tmux/psmux. Обложки извлекаются из файла в фоне и кэшируются
-в `~/.folio/covers`. Книги без обложки получают «тканевый переплёт» с названием.
-Отключить: `"Covers": false` в конфиге или `FOLIO_COVERS=0`; 256 цветов вместо
-truecolor: `"Colors256": true` или `FOLIO_COLORS=256`.
+## Covers
 
-## Учёт чтения
+The details panel shows the cover with `▀` half blocks in 24-bit color (two pixels
+per character), so no graphics protocols are necessary: it works in Windows Terminal,
+conhost, Alacritty, and inside tmux/psmux. Folio extracts covers from the file in the background
+and caches them in `~/.folio/covers`. Books without a cover get a "cloth binding" with the title.
+To turn covers off: `"Covers": false` in `config.json` or `FOLIO_COVERS=0`. For 256 colors instead of
+truecolor: `"Colors256": true` or `FOLIO_COLORS=256`.
 
-* Всё хранится в `~/.folio/folio.db` (SQLite): книги, позиции, закладки, сессии, папки.
-* Сессия — одно открытие книги; короче 5 секунд не считается.
-* Время считается по активности: пауза без нажатий дольше `IdleMinutes` (10 минут)
-  не идёт в зачёт, так что забытая открытой книга не накручивает часы.
-* Книга «прочитана» с 99 % (`FinishedThreshold`) или после `m`.
-* «Осталось» — по вашему собственному темпу на этой книге (после 10 минут чтения).
+## Languages
 
-## Настройки
+* Letters stored in two parts (`у` + breve, `u` + diaeresis) are joined, so Belarusian `ў`, `ё`, `й`
+  and German `ü`, `ö`, `ä` display correctly and a search finds them.
+* Soft hyphens are invisible. Where a word is split at one, folio shows a `-`, and a search still
+  finds the whole word.
+* `!` (read aloud, Windows) uses a voice for the language of the book if one is installed. Cyrillic text
+  without such a voice gets a Russian voice.
+* Characters typed with AltGr on a German keyboard work in searches and commands.
 
-`~/.folio/config.json` (путь меняется переменной `FOLIO_HOME`). Секции `Setting` и
-`Keymap` — как в `configuration.json` epy, плюс свои настройки:
+## Reading tracking
 
-| Настройка | По умолчанию | |
+`t` in the library (or `folio --tracker`) shows today's reading against the daily goal, the streak,
+totals for the week, month and year, a calendar, and the books in progress. The library header shows
+today and the streak. A day counts for the streak when it reaches the goal, and today does not break
+the streak until it is over. `folio --export FILE` writes all sessions as CSV for a spreadsheet.
+
+* Everything is stored in `~/.folio/folio.db` (SQLite): books, positions, bookmarks, sessions, folders.
+* A session is one opening of a book. A session shorter than 5 seconds (`MinSessionSeconds`) does not count.
+* Time is counted by activity: a pause without key presses longer than `IdleMinutes` (10 minutes)
+  does not count, so a book that you forgot to close does not add hours. Reading aloud always counts.
+* A book is "finished" from 99 % (`FinishedThreshold`) or after `m`.
+* "Time left" uses your own pace on this book (after 10 minutes of reading). A jump through the
+  table of contents does not change the pace.
+
+## Settings
+
+Each topic has its own file in `~/.folio` (the `FOLIO_HOME` variable changes the path;
+`folio --config` lists the files). Folio creates the files on the first start with all settings in
+them, and reads them at the start of the program. If a file has an error, folio names the file
+and stops. It does not overwrite that file.
+
+A `config.json` from an older version is split into the new files automatically. The old file is kept as
+`config.old.json`.
+
+### `config.json`: general
+
+| Setting | Default | |
 | --- | --- | --- |
-| `DefaultTextWidth` | 80 | ширина текста для новой книги |
-| `ColorTheme` | 0 | 0 — цвета терминала, 1 — тёмная, 2 — светлая |
-| `SeamlessBetweenChapters` | false | вся книга одной лентой |
-| `StartWithDoubleSpread` | false | сразу две колонки |
-| `Covers` / `Colors256` | true / false | см. выше |
-| `IdleMinutes` | 10 | порог простоя для учёта времени |
+| `DefaultTextWidth` | 80 | text width for a new book |
+| `SeamlessBetweenChapters` | false | the whole book as one continuous text |
+| `StartWithDoubleSpread` | false | start with two columns |
+| `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
+| `ShowProgressIndicator` | true | percentage in the reader |
+| `AutosaveSeconds` | 30 | how often the position is saved while you read |
+| `LibraryFilter` | all | `all`, `reading`, `unread`, `finished` |
+| `LibrarySort` / `LibraryReverseSort` | recent / false | `recent`, `title`, `author`, `progress`, `added` |
+| `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
+| `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
+| `RescanOnStart` | true | look for new books in the watched folders |
+| `Colors256` | false | 256 colors instead of truecolor |
+| `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
 | `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
 
-В `Keymap` клавиша — символ (`"j"`) или имя (`"<C-d>"`, `"<PgDn>"`), несколько — через
-пробел (`"j <C-n>"`). Встроенные (стрелки, PgUp/PgDn, Home/End, Tab, Enter, Esc)
-работают всегда.
+### `theme.json`: colors
 
-Чтение вслух на Windows использует встроенные голоса System.Speech; для русского
-текста автоматически выбирается русский голос, если он установлен.
+A color is `"default"` (from the terminal), a number from 0 to 255 (xterm palette) or `"#rrggbb"`.
+`Reader` is a list of themes, and `c` cycles through them. You can change them and add new ones.
+`Start` is the name of the theme to start with. `Library` has the colors of the library.
 
-## Что отличается от epy
+```json
+{
+  "Start": "sepia",
+  "Reader": [
+    { "Name": "default" },
+    { "Name": "sepia", "Foreground": "#5b4636", "Background": "#f4ecd8", "Heading": "#8b2500" }
+  ]
+}
+```
 
-* Нет поддержки мыши (`MouseSupport`) и анимации перелистывания (`PageScrollAnimation`;
-  в epy на Windows она тоже выключена).
-* `R` в ридере возвращает в полноценную библиотеку, а не в маленький список истории.
-* Пустые строки между абзацами не дублируются, `<br>` внутри абзаца — перенос строки
-  без пустой строки, стихи в FB2 идут строфами, `x²`/`H₂O` — юникодными индексами.
-* Если поиск не нашёл ничего до конца книги, позиция возвращается туда, откуда искали.
+### `keys.json`: key bindings
 
-## Устройство
+`Reader` has the same actions as `Keymap` in epy, and `Library` has the actions of the library.
+A key is a character (`"j"`) or a name (`"<C-d>"`, `"<PgDn>"`). Separate several keys with a space
+(`"j <C-n>"`). The built-in keys (arrows, PgUp/PgDn, Home/End, Enter, Esc) always work.
+`Top` and `Remove` in the library are pressed twice, like `gg` and `dd`.
+
+### `tracker.json`: goals and time tracking
+
+| Setting | Default | |
+| --- | --- | --- |
+| `DailyGoalMinutes` | 20 | 0 — no goal, any reading keeps the streak |
+| `YearlyGoalBooks` | 0 | books to finish per year, 0 — no goal |
+| `WeekStart` | Monday | first day of the week |
+| `CalendarWeeks` | 26 | length of the calendar, up to 53 |
+| `IdleMinutes` | 10 | idle threshold for time tracking |
+| `MinSessionSeconds` | 5 | shorter sessions are not recorded |
+| `FinishedThreshold` | 0.99 | progress from which a book is finished |
+
+## Differences from epy
+
+* There is no mouse support (`MouseSupport`) and no page turn animation (`PageScrollAnimation`;
+  epy on Windows also turns it off).
+* `R` in the reader returns to the full library, not to a small history list.
+* Empty lines between paragraphs are not duplicated, `<br>` inside a paragraph is a line break
+  without an empty line, FB2 poems are shown in stanzas, `x²`/`H₂O` use Unicode superscripts and subscripts.
+* If a search finds nothing up to the end of the book, the position returns to where the search started.
+
+## Structure
 
 ```
 src/Folio/
-  Program.cs            CLI и цикл библиотека ↔ ридер
-  Tui/                  терминал (VT, alt screen, ввод), буфер экрана с диффом кадров, строка ввода
-  Text/                 HTML-токенизатор, модель документа, перенос строк, ширина символов
+  Program.cs            CLI and the library ↔ reader loop
+  Tui/                  terminal (VT, alt screen, input), screen buffer with frame diff, input line
+  Text/                 HTML tokenizer, document model, line wrapping, character width
   Formats/              EPUB, FB2, URL, MOBI/AZW/AZW3 (Formats/Mobi)
-  Reading/              ридер, окна (оглавление, закладки, справка), словарь / картинки / TTS
-  Browser/              библиотека, обложки
-  Data/                 SQLite-хранилище, конфиг, импорт из epy
+  Reading/              reader, windows (contents, bookmarks, help), dictionary / images / TTS
+  Browser/              library, covers, tracker window
+  Data/                 SQLite storage, config files, tracker, import from epy
 ```

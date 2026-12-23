@@ -130,6 +130,23 @@ public class TextTests
     }
 
     [Fact]
+    public void Contents_lists_have_no_numbers()
+    {
+        var t = Texts("<nav><ol><li>Chapter 1</li></ol></nav><ol><li>one</li></ol>", 40);
+        Assert.Contains(" - Chapter 1", t);
+        Assert.Contains(" 1. one", t);
+    }
+
+    [Fact]
+    public void List_markers_are_in_plain_text_but_not_in_progress()
+    {
+        var doc = HtmlToDocument.Parse("<ol><li>ab<ul><li>cd</li></ul></li></ol>");
+        Assert.Equal(" 1. ab\n\n    - cd\n\n", doc.PlainText());
+        Assert.Equal(4, doc.Letters);
+        Assert.Equal(4, Layout.Build(doc, 40).Lines.Sum(l => l.Letters));
+    }
+
+    [Fact]
     public void Scene_breaks_and_inline_quotes()
     {
         var doc = HtmlToDocument.Parse("<p>He said <q>come <q>in</q></q>.</p><hr/><p>x</p>");
@@ -189,4 +206,11 @@ public class TextTests
     [Fact]
     public void AltGr_types_a_character() =>
         Assert.Equal("@", Terminal.Translate(new ConsoleKeyInfo('@', ConsoleKey.Q, false, alt: true, control: true)).Name);
+
+    [Theory]
+    [InlineData("<ol><li>a<ul><li>b<li>c</ul><li>d</ol><p>end</p>")]
+    [InlineData("<ol><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ol><p>end</p>")]
+    public void List_items_may_omit_their_end_tag(string html) =>
+        Assert.Equal([" 1. a", "    - b", "    - c", " 2. d", "end"],
+            Layout.Build(HtmlToDocument.Parse(html), 40).Lines.Select(l => l.Text).Where(l => l.Length > 0).SkipLast(1));
 }

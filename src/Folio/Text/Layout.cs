@@ -12,6 +12,7 @@ public sealed class Line
     public readonly TextStyle[]? Styles; // per UTF-16 char of Text
     public readonly LineKind Kind;
     public string? ImageSrc;
+    public int MarkerLetters; // letters of a list marker: not book text, so not progress
     public int Chapter; // chapter it came from (matters when chapters are joined)
 
     public Line(string text, TextStyle[]? styles, LineKind kind)
@@ -21,7 +22,7 @@ public sealed class Line
         Kind = kind;
     }
 
-    public int Letters => Kind is LineKind.Image or LineKind.Decoration or LineKind.Blank ? 0 : Document.CountLetters(Text);
+    public int Letters => Kind is LineKind.Image or LineKind.Decoration or LineKind.Blank ? 0 : Document.CountLetters(Text) - MarkerLetters;
 
     public TextStyle StyleAt(int i) =>
         Kind == LineKind.Heading || Kind == LineKind.Image ? TextStyle.Bold | (Styles != null && i < Styles.Length ? Styles[i] : 0)
@@ -107,11 +108,15 @@ public sealed class Layout
                         first = rest = new string(' ', 3 * (depth + 1));
                     else if (b.Kind == BlockKind.Bullet)
                     {
-                        first = new string(' ', 3 * depth) + " " + (b.Marker ?? "-") + " ";
+                        first = new string(' ', 3 * depth) + b.Prefix;
                         rest = new string(' ', first.Length);
                     }
+                    int markerLetters = Document.CountLetters(first);
                     foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, first, rest))
-                        Add(new Line(text, styles, LineKind.Text));
+                    {
+                        Add(new Line(text, styles, LineKind.Text) { MarkerLetters = markerLetters });
+                        markerLetters = 0;
+                    }
                     break;
                 }
             }

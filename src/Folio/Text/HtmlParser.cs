@@ -186,9 +186,9 @@ public static class HtmlToDocument
     public static Document Parse(string html)
     {
         var b = new DocumentBuilder();
-        int hidden = 0, heading = 0, indent = 0, quotes = 0, pre = 0, bold = 0, italic = 0, underline = 0;
+        int hidden = 0, heading = 0, indent = 0, nav = 0, quotes = 0, pre = 0, bold = 0, italic = 0, underline = 0;
         var supStack = new Stack<(int start, bool sup)>();
-        var lists = new Stack<int?>();    // next number of each open list; null = <ul>
+        var lists = new Stack<(int? next, int outer)>(); // open lists: next number (null = <ul>), items open around the list
         var items = new Stack<string?>(); // marker of each open <li>; null = dash
 
         b.KindProvider = () =>
@@ -243,17 +243,20 @@ public static class HtmlToDocument
                     else if (name is "blockquote" or "dd" or "dt") indent++;
                     else if (name == "q") b.Text(quotes++ % 2 == 0 ? "“" : "‘");
                     else if (name == "hr") b.Rule();
-                    else if (name == "ul") lists.Push(null);
-                    else if (name == "ol") lists.Push(int.TryParse(t.Attr("start"), out int first) ? first : 1);
+                    else if (name == "ul") lists.Push((null, items.Count));
+                    else if (name == "nav") nav++;
+                    // the EPUB spec hides the numbers of a table of contents (<nav>)
+                    else if (name == "ol") lists.Push((nav > 0 ? null : int.TryParse(t.Attr("start"), out int first) ? first : 1, items.Count));
                     else if (name == "li")
                     {
+                        CloseItems(); // </li> is optional
                         string? marker = null;
-                        if (lists.TryPeek(out var next) && next is { } number)
+                        if (lists.TryPeek(out var list) && list.next is { } number)
                         {
                             if (int.TryParse(t.Attr("value"), out int value)) number = value;
                             marker = number + ".";
                             lists.Pop();
-                            lists.Push(number + 1);
+                            lists.Push((number + 1, list.outer));
                         }
                         items.Push(marker);
                     }
@@ -294,6 +297,13 @@ public static class HtmlToDocument
         }
         return b.Finish();
 
+        // close the open items of the innermost list
+        void CloseItems()
+        {
+            int keep = lists.TryPeek(out var list) ? list.outer : 0;
+            while (items.Count > keep) items.Pop();
+        }
+
         void CloseTag(string name)
         {
             bool isHeading = name.Length == 2 && name[0] == 'h' && name[1] is >= '1' and <= '6';
@@ -304,8 +314,13 @@ public static class HtmlToDocument
             {
                 if (quotes > 0) b.Text(--quotes % 2 == 0 ? "”" : "’");
             }
-            else if (name is "ul" or "ol") lists.TryPop(out _);
-            else if (name == "li") items.TryPop(out _);
+            else if (name is "ul" or "ol")
+            {
+                CloseItems();
+                lists.TryPop(out _);
+            }
+            else if (name == "li") CloseItems();
+            else if (name == "nav") nav = Math.Max(0, nav - 1);
             else if (name == "pre") pre = Math.Max(0, pre - 1);
             else if (name is "b" or "strong") bold = Math.Max(0, bold - 1);
             else if (name is "i" or "em" or "cite" or "dfn" or "var") italic = Math.Max(0, italic - 1);

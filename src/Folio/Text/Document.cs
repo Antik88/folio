@@ -36,6 +36,8 @@ public sealed class Block
     public int Depth; // list / quote nesting, adds indentation
     /// <summary>What a list item starts with, e.g. "3."; null means a dash.</summary>
     public string? Marker;
+    /// <summary>The marker with its spaces; "" when this is not a list item.</summary>
+    public string Prefix => Kind == BlockKind.Bullet ? $" {Marker ?? "-"} " : "";
 
     public override string ToString() => $"{Kind}: {Text}";
 }
@@ -75,6 +77,7 @@ public sealed class Document
         var sb = new StringBuilder();
         foreach (var b in Blocks)
         {
+            if (b.Prefix.Length > 0) sb.Append(' ', 3 * b.Depth).Append(b.Prefix);
             sb.Append(b.Kind switch { BlockKind.Image => "[IMAGE]", BlockKind.Rule => Layout.RuleText, _ => b.Text.Replace("\u00AD", "") });
             sb.Append(b.GapAfter ? "\n\n" : "\n");
         }

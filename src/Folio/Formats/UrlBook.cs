@@ -1,11 +1,10 @@
 using System.Net.Http.Headers;
-using System.Text.RegularExpressions;
 using Folio.Text;
 
 namespace Folio.Formats;
 
-/// <summary>A web page read as a one-chapter book.</summary>
-public sealed partial class UrlBook : IEbook
+/// <summary>The article of a web page read as a one-chapter book.</summary>
+public sealed class UrlBook : IEbook
 {
     static readonly HttpClient Http = CreateClient();
     readonly string _html;
@@ -18,9 +17,8 @@ public sealed partial class UrlBook : IEbook
     UrlBook(string url, string html)
     {
         Path = url;
-        _html = html;
-        var m = TitleRx().Match(html);
-        Meta = new BookMeta(Title: m.Success ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim() : null, Source: url);
+        (_html, var title, var author) = WebArticle.Extract(html);
+        Meta = new BookMeta(Title: title, Creator: author, Source: url);
     }
 
     static HttpClient CreateClient()
@@ -50,7 +48,4 @@ public sealed partial class UrlBook : IEbook
 
     public byte[]? GetCover() => null;
     public void Dispose() { }
-
-    [GeneratedRegex(@"<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
-    private static partial Regex TitleRx();
 }

@@ -56,11 +56,13 @@ public sealed class Book
         }
     }
 
-    /// <summary>Seconds per whole book at the reader's usual speed; null until there is enough data.</summary>
-    public double? Pace;
+    /// <summary>Length of the text; null until the book was open once.</summary>
+    public long? Letters;
+    /// <summary>The reader's usual speed.</summary>
+    public double LettersPerSecond;
 
-    /// <summary>Estimated reading time left, from the reader's own pace on this book.</summary>
-    public double? EtaSeconds => Pace is { } pace && (Progress ?? 0) is var p and < 1 ? pace * (1 - p) : null;
+    /// <summary>Estimated time to read from the current position to the end.</summary>
+    public double? EtaSeconds => Letters is { } n && Status != Data.Status.Finished ? n * (1 - (Progress ?? 0)) / LettersPerSecond : null;
 }
 
 public sealed record SessionRow(DateTime Started, double Seconds, double? ProgressStart, double? ProgressEnd);
@@ -92,7 +94,8 @@ public sealed class Library : IDisposable
                 finished_at TEXT,
                 last_read TEXT,
                 progress REAL,
-                total REAL
+                total REAL,
+                letters INTEGER
             );
             CREATE TABLE IF NOT EXISTS reading_states (
                 key TEXT PRIMARY KEY,
@@ -122,8 +125,10 @@ public sealed class Library : IDisposable
             CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
             """);
+        bool Has(string column) => Scalar<long>("SELECT COUNT(*) FROM pragma_table_info('books') WHERE name=$c", ("$c", column)) > 0;
+        if (!Has("letters")) Exec("ALTER TABLE books ADD COLUMN letters INTEGER");
         // databases from before the total: start it at the last position
-        if (Scalar<long>("SELECT COUNT(*) FROM pragma_table_info('books') WHERE name='total'") == 0)
+        if (!Has("total"))
             InTransaction(() => Exec("ALTER TABLE books ADD COLUMN total REAL; UPDATE books SET total=progress;"));
     }
 
@@ -307,19 +312,28 @@ public sealed class Library : IDisposable
 
     public List<Book> Books(bool includeHidden = false)
     {
-        var stats = new Dictionary<string, (double total, int n, List<(double sec, double part)> read)>();
-        using (var cmd = Cmd("SELECT key, seconds, progress_end - COALESCE(progress_start, 0) FROM sessions"))
+        var stats = new Dictionary<string, (double total, int n, double sec, double letters)>();
+        double allSec = 0, allLetters = 0;
+        using (var cmd = Cmd("SELECT key, seconds, (progress_end - COALESCE(progress_start, 0)) * letters FROM sessions LEFT JOIN books USING (key)"))
         using (var rd = cmd.ExecuteReader())
             while (rd.Read())
             {
-                var st = stats.TryGetValue(rd.GetString(0), out var s) ? s : (0, 0, new());
-                double sec = rd.GetDouble(1);
-                if (Dbl(rd.GetValue(2)) is > 0 and var part) st.read.Add((sec, part));
-                stats[rd.GetString(0)] = (st.total + sec, st.n + 1, st.read);
+                var st = stats.TryGetValue(rd.GetString(0), out var s) ? s : default;
+                double sec = rd.GetDouble(1), letters = Dbl(rd.GetValue(2)) ?? 0;
+                st = (st.total + sec, st.n + 1, st.sec, st.letters);
+                // only real reading: not a jump to the end, and not a book that stayed open on one page
+                if (letters / sec is >= MinSpeed and <= MaxSpeed)
+                {
+                    st = (st.total, st.n, st.sec + sec, st.letters + letters);
+                    allSec += sec;
+                    allLetters += letters;
+                }
+                stats[rd.GetString(0)] = st;
             }
+        double usual = allSec >= EnoughSeconds ? allLetters / allSec : DefaultSpeed;
 
         var result = new List<Book>();
-        using (var cmd = Cmd($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
+        using (var cmd = Cmd($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total, letters FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
         using (var rd = cmd.ExecuteReader())
         {
             while (rd.Read())
@@ -342,7 +356,8 @@ public sealed class Library : IDisposable
                     Total = Dbl(rd.GetValue(10)),
                     TimeSpent = st.total,
                     Sessions = st.n,
-                    Pace = PaceOf(st.read),
+                    Letters = rd.IsDBNull(11) ? null : rd.GetInt64(11),
+                    LettersPerSecond = st.sec >= EnoughSeconds ? st.letters / st.sec : usual,
                     Exists = Ebooks.IsUrl(path) || File.Exists(path),
                     FinishedThreshold = FinishedThreshold,
                 });
@@ -351,16 +366,9 @@ public sealed class Library : IDisposable
         return result;
     }
 
-    /// <summary>
-    /// The median pace of the sessions, weighted by time: a jump to the end through the
-    /// table of contents is a very fast session and must not count as reading.
-    /// </summary>
-    static double? PaceOf(List<(double sec, double part)>? read)
-    {
-        if (read == null || read.Sum(x => x.sec) is var total && (total < 600 || read.Sum(x => x.part) < 0.03)) return null;
-        double seen = 0;
-        return read.Select(x => (pace: x.sec / x.part, x.sec)).OrderBy(x => x.pace).First(x => (seen += x.sec) >= total / 2).pace;
-    }
+    // letters per second (without spaces): about 30, 200 and 500 words per minute
+    const double MinSpeed = 2.5, DefaultSpeed = 17, MaxSpeed = 42;
+    const double EnoughSeconds = 600;
 
     public Book? GetBook(string key) => Books(includeHidden: true).FirstOrDefault(b => b.Key == key);
 
@@ -377,15 +385,15 @@ public sealed class Library : IDisposable
         return new ReadingState(rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2), rd.IsDBNull(3) ? null : rd.GetDouble(3));
     }
 
-    public void SaveReadingState(string key, string path, ReadingState rs, double? progress, BookMeta meta, double? total = null)
+    public void SaveReadingState(string key, string path, ReadingState rs, double? progress, BookMeta meta, double? total = null, long? letters = null)
     {
         Exec("INSERT OR REPLACE INTO reading_states VALUES ($k, $c, $w, $r, $p)",
             ("$k", key), ("$c", rs.Chapter), ("$w", rs.TextWidth), ("$r", rs.Row), ("$p", rs.RelPctg));
         UpsertBook(path, Trim(meta.Title), Trim(meta.Creator));
         Exec("""
-            UPDATE books SET last_read=$t, progress=COALESCE($p, progress),
+            UPDATE books SET last_read=$t, letters=COALESCE($l, letters), progress=COALESCE($p, progress),
                 total=NULLIF(MAX(COALESCE(total, -1), COALESCE($p, -1), COALESCE($total, -1)), -1) WHERE key=$k
-            """, ("$t", Now()), ("$p", progress), ("$total", total), ("$k", key));
+            """, ("$t", Now()), ("$p", progress), ("$total", total), ("$l", letters), ("$k", key));
     }
 
     static string? Trim(string? s) => string.IsNullOrWhiteSpace(s) ? null : string.Join(' ', s.Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

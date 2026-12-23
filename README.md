@@ -129,8 +129,9 @@ the streak until it is over. `folio --export FILE` writes all sessions as CSV fo
 * Time is counted by activity: a pause without key presses longer than `IdleMinutes` (10 minutes)
   does not count, so a book that you forgot to close does not add hours. Reading aloud always counts.
 * A book is "finished" from 99 % (`FinishedThreshold`) or after `m`.
-* "Time left" uses your own pace on this book (after 10 minutes of reading). A jump through the
-  table of contents does not change the pace.
+* "Time left" is the length of the remaining text divided by your reading speed: on this book after 10 minutes
+  of reading, otherwise on all books, otherwise 200 words per minute. A jump, or a page that stays open for
+  a long time, does not change the speed. The time appears after you open the book for the first time.
 
 ## Settings
 

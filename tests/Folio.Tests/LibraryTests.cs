@@ -95,15 +95,23 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
-    public void Time_left_ignores_jumps()
+    public void Time_left_counts_only_real_reading()
     {
         var path = Book("e.epub");
         var key = Library.PathKey(path);
-        _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), 0.6, new Formats.BookMeta("E", "A"));
-        Assert.Null(_lib.GetBook(key)!.EtaSeconds);
-        _lib.RecordSession(key, DateTime.Now, 30, 0, 0.5);        // jumped to the middle
-        _lib.RecordSession(key, DateTime.Now, 3600, 0.5, 0.6);    // 10 hours per book
-        Assert.Equal(36000 * 0.4, _lib.GetBook(key)!.EtaSeconds!.Value, 1.0);
+        void Read(double p, long? letters) => _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), p, new Formats.BookMeta("E", "A"), letters: letters);
+        double? Left() => _lib.GetBook(key)!.EtaSeconds;
+        Read(0.6, null);
+        Assert.Null(Left()); // the length is not known yet
+        Read(0.6, 100_000);
+        Assert.Equal(40_000 / 17.0, Left()!.Value, 1.0); // the usual speed of people
+        _lib.RecordSession(key, DateTime.Now, 30, 0, 0.5);       // jumped to the middle
+        _lib.RecordSession(key, DateTime.Now, 3600, 0.5, 0.504); // the book stayed open on one page
+        Assert.Equal(40_000 / 17.0, Left()!.Value, 1.0);
+        _lib.RecordSession(key, DateTime.Now, 1000, 0.5, 0.6);   // 10 letters per second
+        Assert.Equal(4000, Left()!.Value, 1.0);
+        Read(1, null);
+        Assert.Null(Left());
     }
 
     [Fact]

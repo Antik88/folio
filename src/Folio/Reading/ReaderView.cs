@@ -269,7 +269,7 @@ public sealed class ReaderView
         if (_lines.Count == 0) return;
         try { _counting.Wait(TimeSpan.FromSeconds(30)); } catch (AggregateException) { }
         _progress = Progress() ?? _progress;
-        _lib.SaveReadingState(_key, _book.Path, State(), _progress, _book.Meta, _total);
+        _lib.SaveReadingState(_key, _book.Path, State(), _progress, _book.Meta, _total, _progress == null ? null : _totalLetters);
     }
 
     // ---------------------------------------------------------------- run
@@ -528,7 +528,7 @@ public sealed class ReaderView
     {
         _savedAt = _clock.Elapsed.TotalSeconds;
         _savedState = State();
-        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total); }
+        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total, _progress == null ? null : _totalLetters); }
         catch (Exception) { }
     }
 

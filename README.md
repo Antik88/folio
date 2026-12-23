@@ -74,6 +74,7 @@ a little differently than in epy.
 | `m` / `U` | finished / unread |
 | `R` | reset progress (with confirmation; bookmarks and sessions stay) |
 | `dd` / `u` | remove from the list (progress is kept) / restore |
+| `D` | delete the book: file to the Recycle Bin, progress and bookmarks deleted (with confirmation; sessions stay) |
 | `a` / `r` | add a folder / rescan |
 | `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` |
 | `q` `ZZ` | quit |

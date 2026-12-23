@@ -239,6 +239,27 @@ public sealed class CoverStore
         }
     }
 
+    /// <summary>Delete the cached cover. Waits for the extractor first, which may have the book's file open.</summary>
+    public void Forget(string key)
+    {
+        lock (_lock)
+            if (_queue.FirstOrDefault(x => x.key == key) is { key: not null } waiting)
+            {
+                _queue.Remove(waiting);
+                _queued.Remove(key);
+            }
+        SpinWait.SpinUntil(() => { lock (_lock) return !_queued.Contains(key); }, 3000);
+        lock (_lock)
+            if (_mem.Remove(key)) _lru.Remove(key);
+        var (thumb, none) = Files(key);
+        try
+        {
+            File.Delete(thumb);
+            File.Delete(none);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     public bool Busy
     {
         get { lock (_lock) return _queued.Count > 0; }

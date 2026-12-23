@@ -81,6 +81,47 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Delete_removes_one_book_and_keeps_its_sessions()
+    {
+        string[] keys = [.. new[] { "d1.epub", "d2.epub" }.Select(name =>
+        {
+            var path = Book(name);
+            var key = Library.PathKey(path);
+            _lib.SaveReadingState(key, path, new ReadingState(1, 80, 5, 0.2), 0.3, new Formats.BookMeta(name, "A"));
+            _lib.AddBookmark(key, "x", new ReadingState(1, 80, 5, 0.2));
+            _lib.RecordSession(key, DateTime.Now, 60, 0, 0.3);
+            return key;
+        })];
+        _lib.DeleteBook(keys[0]);
+
+        Assert.Null(_lib.GetBook(keys[0]));
+        Assert.Null(_lib.GetReadingState(keys[0]));
+        Assert.Empty(_lib.Bookmarks(keys[0]));
+        Assert.Single(_lib.SessionsFor(keys[0]));
+        Assert.Equal(120, _lib.DailySeconds().Values.Sum());
+
+        Assert.Equal(0.3, _lib.GetBook(keys[1])!.Progress);
+        Assert.NotNull(_lib.GetReadingState(keys[1]));
+        Assert.Single(_lib.Bookmarks(keys[1]));
+        Assert.Single(_lib.SessionsFor(keys[1]));
+    }
+
+    [Fact]
+    public void Forget_waits_for_the_cover_thread_and_leaves_no_cache()
+    {
+        var covers = Path.Combine(_dir, "covers");
+        var store = new Browser.CoverStore(covers);
+        for (int i = 0; i < 50; i++)
+        {
+            var path = Book($"c{i}.epub");
+            store.Prefetch(path, path, urgent: true);
+            store.Forget(path);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+            Assert.Empty(Directory.GetFiles(covers));
+        }
+    }
+
+    [Fact]
     public void Not_finished_lasts_until_the_end_is_reached_again()
     {
         var path = Book("n.epub");

@@ -291,6 +291,13 @@ public sealed class Library : IDisposable
         Exec("UPDATE books SET status=NULL, finished_at=NULL, last_read=NULL, progress=NULL WHERE key=$k", ("$k", key));
     }
 
+    /// <summary>Forget a book. Its recorded sessions stay: they are the user's history.</summary>
+    public void DeleteBook(string key) => InTransaction(() =>
+    {
+        foreach (var table in new[] { "books", "reading_states", "bookmarks" })
+            Exec($"DELETE FROM {table} WHERE key=$k", ("$k", key));
+    });
+
     public List<Book> Books(bool includeHidden = false)
     {
         var stats = new Dictionary<string, (double total, int n, List<(double sec, double part)> read)>();

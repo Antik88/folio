@@ -201,6 +201,9 @@ public sealed class KeysConfig
     {
         Reader ??= new();
         Library ??= new();
+        // files from before ResetTotal have the old default keys, which now reset the progress
+        Reader.Remove("Library"); // same as Quit
+        if (!Library.ContainsKey("ResetTotal") && Library.GetValueOrDefault("Rescan") == "r") Library.Remove("Rescan");
         foreach (var (action, def) in Keymap.Defaults) Reader.TryAdd(action, def);
         foreach (var (action, def) in LibraryKeymap.Defaults) Library.TryAdd(action, def);
     }
@@ -218,7 +221,7 @@ public sealed class Keymap
         ("TableOfContents", "t"), ("Follow", "f"), ("OpenImage", "o"), ("RegexSearch", "/"),
         ("ShowHideProgress", "s"), ("MarkPosition", "m"), ("JumpToPosition", "`"), ("AddBookmark", "b"),
         ("ShowBookmarks", "B"), ("Quit", "q"), ("Help", "?"), ("SwitchColor", "c"), ("TTSToggle", "!"),
-        ("DoubleSpreadToggle", "D"), ("Library", "R"),
+        ("DoubleSpreadToggle", "D"), ("ResetTotal", "r"), ("ResetProgress", "R"),
     ];
 
     static readonly Dictionary<string, string[]> Builtin = new()
@@ -271,8 +274,8 @@ public sealed class LibraryKeymap
         ("Down", "j"), ("Up", "k"), ("Top", "g"), ("Bottom", "G"), ("Open", "l"),
         ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("Filter", "f"), ("Sort", "s"), ("ReverseSort", "S"),
         ("Details", "i"), ("Covers", "c"), ("Tracker", "t"),
-        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"),
-        ("AddFolder", "a"), ("Rescan", "r"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
+        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"),
+        ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
     ];
 
     readonly Dictionary<string, string> _map = new();

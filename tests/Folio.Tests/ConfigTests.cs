@@ -84,6 +84,21 @@ public sealed class ConfigTests : IDisposable
     }
 
     [Fact]
+    public void Old_default_keys_make_room_for_the_resets()
+    {
+        File.WriteAllText(File_("keys.json"), """{ "Reader": { "Library": "R", "ScrollDown": "n" }, "Library": { "Rescan": "r", "Down": "e" } }""");
+        var cfg = Config.Load(_dir);
+        Assert.Equal("<C-r>", cfg.KeyBindings.Library["Rescan"]);
+        Assert.Equal("e", cfg.KeyBindings.Library["Down"]);
+        Assert.False(cfg.KeyBindings.Reader.ContainsKey("Library"));
+        Assert.True(cfg.Keys.Is("ResetProgress", new Key("R")) && cfg.Keys.Is("ScrollDown", new Key("n")));
+
+        // later the user may choose "r" again
+        File.WriteAllText(File_("keys.json"), File.ReadAllText(File_("keys.json")).Replace("<C-r>", "r"));
+        Assert.Equal("r", Config.Load(_dir).KeyBindings.Library["Rescan"]);
+    }
+
+    [Fact]
     public void Library_keys_can_be_changed()
     {
         var map = new LibraryKeymap(new() { ["Down"] = "k", ["Up"] = "j", ["Quit"] = "x <C-q>", ["Open"] = "l" });

@@ -87,7 +87,7 @@ public sealed class LibraryView
          Tracking
            m                 toggle finished
            U                 mark unread
-           R                 reset progress (asks first)
+           R                 reset progress (asks first; bookmarks and sessions stay)
            dd                remove from list (progress kept), u to undo
 
          Library

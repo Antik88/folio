@@ -68,6 +68,45 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Reset_keeps_bookmarks_and_sessions()
+    {
+        var path = Book("r.epub");
+        _lib.UpsertBook(path);
+        var key = Library.PathKey(path);
+        _lib.AddBookmark(key, "x", new ReadingState(1, 80, 5, 0.2));
+        _lib.RecordSession(key, DateTime.Now, 60, 0, 0.1);
+        _lib.ResetProgress(key);
+        Assert.Single(_lib.Bookmarks(key));
+        Assert.Single(_lib.SessionsFor(key));
+    }
+
+    [Fact]
+    public void Not_finished_lasts_until_the_end_is_reached_again()
+    {
+        var path = Book("n.epub");
+        _lib.UpsertBook(path);
+        var key = Library.PathKey(path);
+        _lib.SetStatus(key, Status.Reading);
+        _lib.RecordSession(key, DateTime.Now, 60, 1, 1); // only looked at the last page
+        Assert.Equal(Status.Reading, _lib.GetBook(key)!.StatusOverride);
+        _lib.RecordSession(key, DateTime.Now, 60, 0.4, 1);
+        Assert.Null(_lib.GetBook(key)!.StatusOverride);
+        Assert.NotNull(_lib.GetBook(key)!.FinishedAt);
+    }
+
+    [Fact]
+    public void Time_left_ignores_jumps()
+    {
+        var path = Book("e.epub");
+        var key = Library.PathKey(path);
+        _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), 0.6, new Formats.BookMeta("E", "A"));
+        Assert.Null(_lib.GetBook(key)!.EtaSeconds);
+        _lib.RecordSession(key, DateTime.Now, 30, 0, 0.5);        // jumped to the middle
+        _lib.RecordSession(key, DateTime.Now, 3600, 0.5, 0.6);    // 10 hours per book
+        Assert.Equal(36000 * 0.4, _lib.GetBook(key)!.EtaSeconds!.Value, 1.0);
+    }
+
+    [Fact]
     public void Bookmarks_are_unique_per_name()
     {
         var path = Book("c.epub");

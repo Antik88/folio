@@ -96,6 +96,8 @@ public static class Program
                     var target = Resolve(lib, args[1..]);
                     return target == null ? 1 : Dump(target);
                 }
+                case ['-', ..] when !File.Exists(args[0]):
+                    return Fail($"unknown option: {args[0]} (see folio --help)");
                 default:
                     openFirst = Resolve(lib, args);
                     if (openFirst == null) return 1;
@@ -135,6 +137,11 @@ public static class Program
                     return null;
                 }
                 return Path.GetFullPath(a);
+            }
+            if (Ebooks.IsSupported(a) || a.Contains('/') || a.Contains('\\'))
+            {
+                Console.Error.WriteLine($"ERROR: file not found: {a}");
+                return null;
             }
         }
         var pattern = string.Join(' ', args);

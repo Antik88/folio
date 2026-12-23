@@ -52,16 +52,11 @@ public sealed class Book
         }
     }
 
+    /// <summary>Seconds per whole book at the reader's usual speed; null until there is enough data.</summary>
+    public double? Pace;
+
     /// <summary>Estimated reading time left, from the reader's own pace on this book.</summary>
-    public double? EtaSeconds
-    {
-        get
-        {
-            double p = Progress ?? 0;
-            if (TimeSpent < 600 || p < 0.03 || p >= 1) return null;
-            return TimeSpent / p * (1 - p);
-        }
-    }
+    public double? EtaSeconds => Pace is { } pace && (Progress ?? 0) is var p and < 1 ? pace * (1 - p) : null;
 }
 
 public sealed record SessionRow(DateTime Started, double Seconds, double? ProgressStart, double? ProgressEnd);
@@ -69,7 +64,7 @@ public sealed record SessionRow(DateTime Started, double Seconds, double? Progre
 /// <summary>All of folio's state in one SQLite file: books, positions, bookmarks, sessions, folders.</summary>
 public sealed class Library : IDisposable
 {
-    public const int MinSessionSeconds = 5;
+    public int MinSessionSeconds { get; set; } = 5;
     readonly SqliteConnection _db;
     public double FinishedThreshold { get; set; } = 0.99;
 
@@ -288,21 +283,25 @@ public sealed class Library : IDisposable
         Exec("UPDATE books SET status=$s, finished_at=$f WHERE key=$k",
             ("$s", status), ("$f", status == Status.Finished ? Now() : null), ("$k", key));
 
-    /// <summary>Forget the saved position, bookmarks and sessions of a book.</summary>
+    /// <summary>Start a book again. Bookmarks and recorded sessions stay: they are the user's history.</summary>
     public void ResetProgress(string key)
     {
         Exec("DELETE FROM reading_states WHERE key=$k", ("$k", key));
-        Exec("DELETE FROM bookmarks WHERE key=$k", ("$k", key));
-        Exec("DELETE FROM sessions WHERE key=$k", ("$k", key));
         Exec("UPDATE books SET status=NULL, finished_at=NULL, last_read=NULL, progress=NULL WHERE key=$k", ("$k", key));
     }
 
     public List<Book> Books(bool includeHidden = false)
     {
-        var stats = new Dictionary<string, (double total, int n)>();
-        using (var cmd = Cmd("SELECT key, SUM(seconds), COUNT(*) FROM sessions GROUP BY key"))
+        var stats = new Dictionary<string, (double total, int n, List<(double sec, double part)> read)>();
+        using (var cmd = Cmd("SELECT key, seconds, progress_end - COALESCE(progress_start, 0) FROM sessions"))
         using (var rd = cmd.ExecuteReader())
-            while (rd.Read()) stats[rd.GetString(0)] = (rd.GetDouble(1), rd.GetInt32(2));
+            while (rd.Read())
+            {
+                var st = stats.TryGetValue(rd.GetString(0), out var s) ? s : (0, 0, new());
+                double sec = rd.GetDouble(1);
+                if (Dbl(rd.GetValue(2)) is > 0 and var part) st.read.Add((sec, part));
+                stats[rd.GetString(0)] = (st.total + sec, st.n + 1, st.read);
+            }
 
         var result = new List<Book>();
         using (var cmd = Cmd($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
@@ -327,12 +326,24 @@ public sealed class Library : IDisposable
                     Progress = Dbl(rd.GetValue(9)),
                     TimeSpent = st.total,
                     Sessions = st.n,
+                    Pace = PaceOf(st.read),
                     Exists = Ebooks.IsUrl(path) || File.Exists(path),
                     FinishedThreshold = FinishedThreshold,
                 });
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// The median pace of the sessions, weighted by time: a jump to the end through the
+    /// table of contents is a very fast session and must not count as reading.
+    /// </summary>
+    static double? PaceOf(List<(double sec, double part)>? read)
+    {
+        if (read == null || read.Sum(x => x.sec) is var total && (total < 600 || read.Sum(x => x.part) < 0.03)) return null;
+        double seen = 0;
+        return read.Select(x => (pace: x.sec / x.part, x.sec)).OrderBy(x => x.pace).First(x => (seen += x.sec) >= total / 2).pace;
     }
 
     public Book? GetBook(string key) => Books(includeHidden: true).FirstOrDefault(b => b.Key == key);
@@ -359,7 +370,7 @@ public sealed class Library : IDisposable
             ("$t", Now()), ("$p", progress), ("$k", key));
     }
 
-    static string? Trim(string? s) => string.IsNullOrWhiteSpace(s) ? null : string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    static string? Trim(string? s) => string.IsNullOrWhiteSpace(s) ? null : string.Join(' ', s.Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     // ----------------------------------------------------------- bookmarks
     public List<(string Name, ReadingState State)> Bookmarks(string key)
@@ -400,10 +411,13 @@ public sealed class Library : IDisposable
             ("$k", key), ("$s", Iso(started)), ("$sec", seconds), ("$a", pStart), ("$b", pEnd));
         // reading again un-finishes a book that was manually marked unread
         Exec("UPDATE books SET status=NULL WHERE key=$k AND status=$u", ("$k", key), ("$u", Status.Unread));
+        if (!(pEnd >= FinishedThreshold)) return;
+        // reading up to the end overrides an old "not finished" mark; reopening the last page does not
+        if ((pStart ?? 0) < FinishedThreshold)
+            Exec("UPDATE books SET status=NULL WHERE key=$k AND status=$r", ("$k", key), ("$r", Status.Reading));
         // reaching the end of a book marks it finished (once)
-        if (pEnd >= FinishedThreshold)
-            Exec("UPDATE books SET finished_at=datetime('now','localtime') WHERE key=$k AND finished_at IS NULL AND (status IS NULL OR status=$f)",
-                ("$k", key), ("$f", Status.Finished));
+        Exec("UPDATE books SET finished_at=datetime('now','localtime') WHERE key=$k AND finished_at IS NULL AND (status IS NULL OR status=$f)",
+            ("$k", key), ("$f", Status.Finished));
     }
 
     public List<SessionRow> SessionsFor(string key, int limit = 10)

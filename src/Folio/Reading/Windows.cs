@@ -70,7 +70,7 @@ public sealed class Windows
                 count += k.Name;
                 continue;
             }
-            int c = count.Length > 0 ? int.Parse(count) : 1;
+            int c = count.Length > 0 ? int.Parse(count.Length > 6 ? count[..6] : count) : 1;
             count = "";
             if (_km.Is("Quit", k) || IsAny(k, toggle)) return new(null, null, null);
             if (_km.Is("ScrollUp", k) || _km.Is("PageUp", k)) index = Math.Max(0, index - c);

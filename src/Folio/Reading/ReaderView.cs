@@ -59,7 +59,7 @@ public sealed class ReaderView
     Regex? _search;
     string _searchText = "";
     bool _searchForward = true;
-    List<(int row, int col, int len)>? _found;
+    List<SearchHit>? _found;
     int _foundIndex = -1;
 
     // reading time
@@ -67,6 +67,8 @@ public sealed class ReaderView
     readonly Stopwatch _clock = Stopwatch.StartNew();
     double _lastKeyAt;
     double _active;
+    double _savedAt;
+    ReadingState? _savedState;
     readonly double? _progressAtStart;
 
     readonly List<string> _tempFiles = new();
@@ -248,6 +250,7 @@ public sealed class ReaderView
         else
             Go(0);
 
+        _savedState = State();
         try
         {
             Loop();
@@ -255,7 +258,7 @@ public sealed class ReaderView
         finally
         {
             Save();
-            _active += Math.Min(_clock.Elapsed.TotalSeconds - _lastKeyAt, _idleSeconds);
+            Tick();
             _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
             _cts.Cancel();
             _speaker?.Stop();
@@ -278,10 +281,12 @@ public sealed class ReaderView
             }
             else
             {
+                AutoSave();
                 Render();
                 if (_speaking)
                 {
                     k = Speak();
+                    Tick(idle: false); // listening is reading, however long the page is
                     if (k == Key.None) continue;
                 }
                 else
@@ -327,11 +332,17 @@ public sealed class ReaderView
         }
     }
 
-    void Tick()
+    void Tick(bool idle = true)
     {
         double now = _clock.Elapsed.TotalSeconds;
-        _active += Math.Min(now - _lastKeyAt, _idleSeconds);
+        _active += idle ? Math.Min(now - _lastKeyAt, _idleSeconds) : now - _lastKeyAt;
         _lastKeyAt = now;
+    }
+
+    /// <summary>Keep the position safe from a crash or a closed window.</summary>
+    void AutoSave()
+    {
+        if (_clock.Elapsed.TotalSeconds - _savedAt >= _set.AutosaveSeconds && State() != _savedState) SaveQuietly();
     }
 
     /// <summary>One command. May return a key to process next (windows hand keys back).</summary>
@@ -436,7 +447,7 @@ public sealed class ReaderView
         else if (_km.Is("ShowHideProgress", k)) _showProgress = !_showProgress;
         else if (_km.Is("TTSToggle", k))
         {
-            _speaker ??= Speaker.Create(_set);
+            _speaker ??= Speaker.Create(_set, _book.Meta.Language);
             if (_speaker == null) return _win.Text("Text to speech", "No TTS engine found.\n\nWindows uses its built-in voices; elsewhere install espeak-ng, mimic or pico2wave.", ["TTSToggle"]);
             _speaking = true;
         }
@@ -454,6 +465,8 @@ public sealed class ReaderView
 
     void SaveQuietly()
     {
+        _savedAt = _clock.Elapsed.TotalSeconds;
+        _savedState = State();
         try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta); }
         catch (Exception) { }
     }
@@ -627,7 +640,7 @@ public sealed class ReaderView
         int dig = _km.UserKeys.Max(u => TextWidth.Of(u.Keys)) + 2;
         foreach (var (action, keys) in _km.UserKeys)
             sb.Append(TextWidth.PadLeft(keys, dig)).Append("  ").Append(Regex.Replace(action, "(?<!^)([A-Z])", " $1")).Append('\n');
-        sb.Append("\nAlso: arrows, PgUp/PgDn, Space, Home/End, Tab (contents), Enter (follow), Esc / Ctrl-C (back to the library).");
+        sb.Append("\nAlso: arrows, PgUp/PgDn, Space, Home/End, Tab (contents), Enter (choose in a list), Esc / Ctrl-C (back to the library).");
         sb.Append("\nn / N repeat the last search; a count before c picks a colour theme (0c 1c 2c, see theme.json); before = sets the width (60=).");
         sb.Append("\nm + digit marks the position, ` + digit jumps back to it.");
         return sb.ToString();
@@ -716,7 +729,9 @@ public sealed class ReaderView
         {
             var img = _book.GetImage(line.Chapter, line.ImageSrc ?? "");
             if (img == null) return _win.Text("Error Opening Image", $"Image not found: {line.ImageSrc}", []);
-            var file = Path.Combine(Path.GetTempPath(), $"folio-{Guid.NewGuid():N}-{Path.GetFileName(img.Value.Name)}");
+            if (External.ImageExtension(img.Value.Data) is not { } ext)
+                return _win.Text("Error Opening Image", $"Not a supported picture (jpg, png, gif, bmp, webp): {line.ImageSrc}", []);
+            var file = Path.Combine(Path.GetTempPath(), $"folio-{Guid.NewGuid():N}{ext}");
             File.WriteAllBytes(file, img.Value.Data);
             _tempFiles.Add(file);
             External.OpenImage(viewer, file);
@@ -748,21 +763,7 @@ public sealed class ReaderView
         return SearchLoop(forward: true, fresh: true);
     }
 
-    List<(int row, int col, int len)> FindAll()
-    {
-        var found = new List<(int, int, int)>();
-        if (_search == null) return found;
-        for (int r = 0; r < _lines.Count; r++)
-        {
-            try
-            {
-                foreach (Match m in _search.Matches(_lines[r].Text))
-                    if (m.Length > 0) found.Add((r, m.Index, m.Length));
-            }
-            catch (RegexMatchTimeoutException) { break; }
-        }
-        return found;
-    }
+    List<SearchHit> FindAll() => _search == null ? new() : TextSearch.FindAll(_lines, _search);
 
     /// <summary>
     /// Search mode (like epy): n / N step through results and on into other
@@ -777,7 +778,7 @@ public sealed class ReaderView
         var found = FindAll();
         int idx;
         if (fresh || _found == null || _foundIndex < 0)
-            idx = forward ? found.FindIndex(f => f.row >= _row) : found.FindLastIndex(f => f.row < _row + Page);
+            idx = forward ? found.FindIndex(f => f.Row >= _row) : found.FindLastIndex(f => f.Row < _row + Page);
         else
             idx = _foundIndex + (forward ? 1 : -1);
 
@@ -806,7 +807,7 @@ public sealed class ReaderView
             _found = found;
             _foundIndex = idx;
             shownAny = true;
-            int target = found[idx].row;
+            int target = found[idx].Row;
             while (target >= _row + Page) _row += Page;
             while (target < _row) _row = Math.Max(0, _row - Page);
             _status = $" Searching: {_searchText} --- Res {idx + 1}/{found.Count} Ch {CurrentChapter + 1}/{_docs.Length} ";
@@ -946,9 +947,8 @@ public sealed class ReaderView
         {
             for (int i = 0; i < _found.Count; i++)
             {
-                var f = _found[i];
-                if (f.row != idx) continue;
-                (hits ??= new()).Add((f.col, f.col + f.len, i == _foundIndex));
+                foreach (var (row, c, len) in _found[i].Parts)
+                    if (row == idx) (hits ??= new()).Add((c, c + len, i == _foundIndex));
             }
         }
         bool underlineRow = _checkpoint == idx;

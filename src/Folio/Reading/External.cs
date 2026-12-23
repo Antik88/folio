@@ -42,6 +42,18 @@ public static class External
         return null;
     }
 
+    /// <summary>
+    /// File extension for a raster image, from its first bytes; null for anything else.
+    /// Names and types inside a book are not trusted: the OS runs a file by its extension.
+    /// </summary>
+    public static string? ImageExtension(ReadOnlySpan<byte> d) =>
+        d.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ? ".jpg"
+        : d.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? ".png"
+        : d.StartsWith("GIF87a"u8) || d.StartsWith("GIF89a"u8) ? ".gif"
+        : d.StartsWith("BM"u8) ? ".bmp"
+        : d.Length >= 12 && d.StartsWith("RIFF"u8) && d[8..12].SequenceEqual("WEBP"u8) ? ".webp"
+        : null;
+
     public static void OpenImage(string viewer, string file)
     {
         if (viewer == "")
@@ -113,6 +125,17 @@ public abstract class Speaker
         catch (Exception) { }
     }
 
+    /// <summary>"de-DE", "deu" → "de"; "" when unknown.</summary>
+    public static string TwoLetter(string? language)
+    {
+        try
+        {
+            var two = new System.Globalization.CultureInfo((language ?? "").Trim()).TwoLetterISOLanguageName;
+            return two.Length == 2 && two.All(char.IsAsciiLetter) && two != "iv" ? two : "";
+        }
+        catch (System.Globalization.CultureNotFoundException) { return ""; }
+    }
+
     public virtual void Cleanup()
     {
         Proc?.Dispose();
@@ -140,11 +163,13 @@ public abstract class Speaker
         return p;
     }
 
-    public static Speaker? Create(Settings s)
+    /// <param name="s">Preferred engine and its arguments.</param>
+    /// <param name="language">The book's language tag ("be", "de-DE"), used to pick a voice.</param>
+    public static Speaker? Create(Settings s, string? language = null)
     {
         var all = new List<Func<Speaker?>>
         {
-            () => OperatingSystem.IsWindows() ? new SapiSpeaker(s.TTSEngineArgs) : null,
+            () => OperatingSystem.IsWindows() ? new SapiSpeaker(s.TTSEngineArgs, TwoLetter(language)) : null,
             () => External.Which("espeak-ng") != null ? new EspeakSpeaker("espeak-ng", s.TTSEngineArgs) : null,
             () => External.Which("espeak") != null ? new EspeakSpeaker("espeak", s.TTSEngineArgs) : null,
             () => External.Which("mimic") != null ? new ArgSpeaker("mimic", ["-t"], s.TTSEngineArgs) : null,
@@ -162,7 +187,7 @@ public abstract class Speaker
 }
 
 /// <summary>Windows' built-in voices through System.Speech (PowerShell).</summary>
-sealed class SapiSpeaker(List<string> args) : Speaker
+sealed class SapiSpeaker(List<string> args, string language) : Speaker
 {
     public override string Name => "sapi";
 
@@ -178,8 +203,12 @@ sealed class SapiSpeaker(List<string> args) : Speaker
             (voice.Length > 0 ? $"try{{$s.SelectVoice('{voice.Replace("'", "''")}')}}catch{{}};" : "") +
             $"$s.Rate={rate};" +
             "$t=[Console]::In.ReadToEnd();" +
-            // pick an installed voice that matches the text's script (Cyrillic → Russian voice)
-            (voice.Length == 0 ? "if($t -match '[\\u0400-\\u04FF]'){$v=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'ru'}|select -First 1;if($v){$s.SelectVoice($v.VoiceInfo.Name)}};" : "") +
+            // a voice for the book's language; Cyrillic text without one gets a Russian voice
+            (voice.Length == 0 ? $"$l='{language}';" +
+                "function Pick($c){if($s.Voice.Culture.TwoLetterISOLanguageName -eq $c){return $true};" +
+                "$v=$s.GetInstalledVoices()|?{$_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq $c}|select -First 1;" +
+                "if($v){$s.SelectVoice($v.VoiceInfo.Name);return $true};return $false};" +
+                "if(-not ($l -and (Pick $l)) -and $t -match '[\\u0400-\\u04FF]'){[void](Pick 'ru')};" : "") +
             "$s.Speak($t)";
         Proc = StartWithStdin("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], text);
     }

@@ -39,6 +39,8 @@ public sealed class ReaderView
     long[] _prefix = [0]; // letters in _lines[0..i)
     readonly Dictionary<(int, string), int> _anchors = new();
     int[] _chapterStart = [0];
+    readonly InlineImages? _images; // null when turned off
+    readonly List<int> _starts = [0]; // rows without the 2nd and later rows of an image, and the end
     int _firstChapter; // chapter of _lines[0]
     int _viewWidth = -1;
     int _viewChapter = -1;
@@ -90,6 +92,7 @@ public sealed class ReaderView
         _showProgress = _set.ShowProgressIndicator;
         _spread = _set.StartWithDoubleSpread ? 2 : 1;
         _theme = Math.Max(0, _themes.Reader.FindIndex(t => string.Equals(t.Name, _themes.Start, StringComparison.OrdinalIgnoreCase)));
+        _images = _set.ImagesInText ? new InlineImages(book) : null;
         _win = new Windows(term, scr, _km, () => Render(flush: false));
         _docs = new Document?[book.ChapterCount];
         _progressAtStart = lib.ProgressOf(_key);
@@ -143,8 +146,13 @@ public sealed class ReaderView
             for (int i = 0; i < _docs.Length; i++)
             {
                 if (Volatile.Read(ref _docs[i]) == null) Loader($"loading contents ({i + 1}/{_docs.Length})");
+                Doc(i);
+            }
+            _images?.Request(_docs.Select((d, i) => (i, d!)));
+            for (int i = 0; i < _docs.Length; i++)
+            {
                 _chapterStart[i] = lines.Count;
-                var lay = Layout.Build(Doc(i), width, i);
+                var lay = BuildLayout(i, width);
                 foreach (var (id, r) in lay.Anchors) _anchors[(i, id)] = lines.Count + r;
                 lines.AddRange(lay.Lines);
             }
@@ -156,7 +164,8 @@ public sealed class ReaderView
         {
             if (_viewWidth == width && _viewChapter == chapter) return;
             if (Volatile.Read(ref _docs[chapter]) == null) Loader("loading contents");
-            var lay = Layout.Build(Doc(chapter), width, chapter);
+            _images?.Request([(chapter, Doc(chapter))]);
+            var lay = BuildLayout(chapter, width);
             _lines = lay.Lines;
             _anchors.Clear();
             foreach (var (id, r) in lay.Anchors) _anchors[(chapter, id)] = r;
@@ -167,6 +176,30 @@ public sealed class ReaderView
         _viewChapter = chapter;
         _prefix = new long[_lines.Count + 1];
         for (int i = 0; i < _lines.Count; i++) _prefix[i + 1] = _prefix[i] + _lines[i].Letters;
+        _starts.Clear();
+        for (int i = 0; i < _lines.Count; i++)
+            if (_lines[i].ImageRow == 0) _starts.Add(i);
+        _starts.Add(_lines.Count);
+    }
+
+    Layout BuildLayout(int chapter, int width) =>
+        Layout.Build(Doc(chapter), width, chapter, _images == null ? null : src => _images.Cells(chapter, src, width, TextRows));
+
+    // Saved positions count an image as one row: its height depends on the window and
+    // is not known until the image is loaded.
+    int SavedRow(int row) => _starts.BinarySearch(row) is var i && i >= 0 ? i : ~i - 1;
+    int ViewRow(int saved) => _starts[Math.Clamp(saved, 0, _starts.Count - 1)];
+
+    /// <summary>New image sizes or another window height: lay out again and keep the top row.</summary>
+    void Relayout()
+    {
+        int top = SavedRow(_row), inImage = _row - ViewRow(top);
+        int? checkpoint = _checkpoint is { } c ? SavedRow(c) : null;
+        _viewWidth = -1;
+        BuildView(_chapter, _width);
+        _row = Math.Max(0, Math.Min(ViewRow(top) + inImage, ViewRow(top + 1) - 1));
+        _checkpoint = checkpoint is { } s ? ViewRow(s) : null;
+        _found = null;
     }
 
     /// <summary>First and end row of a chapter inside the current view (null when not in view).</summary>
@@ -197,12 +230,12 @@ public sealed class ReaderView
         _chapter = chapter;
         BuildView(chapter, _width);
         var (start, end) = ChapterRows(chapter)!.Value;
-        int lines = Math.Max(1, end - start);
+        int lines = Math.Max(1, end - start), saved = SavedRow(start);
         int r;
         if (section != null && _anchors.TryGetValue((chapter, section), out var a)) r = a - start;
-        else if (rel != null) r = (int)Math.Round(rel.Value * lines);
+        else if (rel != null) r = ViewRow(saved + (int)Math.Round(rel.Value * (SavedRow(end) - saved))) - start;
         else if (row < 0) r = Math.Max(0, lines + row);
-        else r = row;
+        else r = ViewRow(saved + row) - start;
         _row = Math.Clamp(start + r, 0, Math.Max(0, _lines.Count - 1));
         _found = null;
     }
@@ -211,10 +244,11 @@ public sealed class ReaderView
     {
         int ch = CurrentChapter;
         var (start, end) = ChapterRows(ch) ?? (0, _lines.Count);
-        int rowIn = _row - start;
+        start = SavedRow(start);
+        int rowIn = SavedRow(_row) - start;
         // two columns wrap at another width, so there only the relative position fits the saved width
         int width = _width == _singleWidth ? _singleWidth : -_singleWidth;
-        return new ReadingState(ch, width, rowIn, (double)rowIn / Math.Max(1, end - start));
+        return new ReadingState(ch, width, rowIn, (double)rowIn / Math.Max(1, SavedRow(end) - start));
     }
 
     double? Progress()
@@ -258,6 +292,7 @@ public sealed class ReaderView
             Tick();
             _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
             _cts.Cancel();
+            _images?.Dispose();
             _speaker?.Stop();
             _speaker?.Cleanup();
             foreach (var f in _tempFiles) try { File.Delete(f); } catch (Exception) { }
@@ -279,6 +314,7 @@ public sealed class ReaderView
             else
             {
                 AutoSave();
+                if (_images?.Take() == true) Relayout();
                 Render();
                 if (_speaking)
                 {
@@ -288,9 +324,9 @@ public sealed class ReaderView
                 }
                 else
                 {
-                    // redraw once the letter count arrives so the % shows up
+                    // redraw once the letter count arrives so the % shows up, and when images arrive
                     bool shownProgress = Volatile.Read(ref _cumLetters) != null;
-                    k = _term.ReadKey(wake: () => !shownProgress && Volatile.Read(ref _cumLetters) != null);
+                    k = _term.ReadKey(wake: () => !shownProgress && Volatile.Read(ref _cumLetters) != null || _images?.Ready == true);
                 }
                 Tick();
                 if (k == Key.Wake) continue;
@@ -511,13 +547,13 @@ public sealed class ReaderView
     void SetWidth(int width)
     {
         var st = State();
-        double rel = _seamless ? (double)_row / Math.Max(1, _lines.Count) : st.RelPctg ?? 0;
+        double rel = _seamless ? (double)SavedRow(_row) / (_starts.Count - 1) : st.RelPctg ?? 0;
         _singleWidth = width;
         _width = width;
         if (_seamless)
         {
             BuildView(0, _width);
-            _row = Math.Clamp((int)Math.Round(rel * _lines.Count), 0, Math.Max(0, _lines.Count - 1));
+            _row = Math.Clamp(ViewRow((int)Math.Round(rel * (_starts.Count - 1))), 0, Math.Max(0, _lines.Count - 1));
         }
         else Go(st.Chapter, rel: rel);
     }
@@ -534,6 +570,8 @@ public sealed class ReaderView
             _width = _singleWidth;
             Go(st.Chapter, rel: st.RelPctg);
         }
+        else if (_viewWidth < 0) Go(st.Chapter, rel: st.RelPctg); // no room for two columns any more
+        else if (_images != null) Relayout(); // no image is higher than the page
     }
 
     // ----------------------------------------------------------------- toc
@@ -697,7 +735,7 @@ public sealed class ReaderView
         if (viewer == null) return null;
         var rows = new List<int>();
         for (int r = _row; r < Math.Min(_lines.Count, _row + Page + 1); r++)
-            if (_lines[r].Kind == LineKind.Image) rows.Add(r);
+            if (_lines[r].Kind == LineKind.Image && (r == _row || _lines[r].ImageRow == 0)) rows.Add(r);
         if (rows.Count == 0) return null;
 
         int pick = 0;
@@ -809,13 +847,14 @@ public sealed class ReaderView
             while (target < _row) _row = Math.Max(0, _row - Page);
             _status = $" Searching: {_searchText} --- Res {idx + 1}/{found.Count} Ch {CurrentChapter + 1}/{_docs.Length} ";
             Render();
-            var k = _term.ReadKey();
+            var k = _term.ReadKey(wake: () => _images?.Ready == true);
             Tick();
             if (k.Name == "n") { _searchForward = true; forward = true; idx++; continue; }
             if (k.Name == "N") { _searchForward = false; forward = false; idx--; continue; }
-            if (k == Key.Resize)
+            if (k == Key.Resize || k == Key.Wake)
             {
-                OnResize();
+                if (k == Key.Resize) OnResize();
+                else if (_images!.Take()) Relayout();
                 found = FindAll();
                 idx = Math.Clamp(idx, 0, Math.Max(0, found.Count - 1));
                 continue;
@@ -936,6 +975,7 @@ public sealed class ReaderView
         if (idx < 0 || idx >= _lines.Count) return;
         var line = _lines[idx];
         string text = line.Text;
+        bool drawn = line.ImageCells.Rows > 0 && _images!.DrawRow(_scr, y, x + (_width - line.ImageCells.Cols) / 2, line);
         if (text.Length == 0) return;
 
         // search hits on this line: (start, end, current)
@@ -948,6 +988,7 @@ public sealed class ReaderView
                     if (row == idx) (hits ??= new()).Add((c, c + len, i == _foundIndex));
             }
         }
+        if (drawn && hits == null) return; // a search hit in the alt text shows on top of the image
         bool underlineRow = _checkpoint == idx;
 
         int col = x;

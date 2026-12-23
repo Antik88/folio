@@ -203,10 +203,11 @@ public sealed class DocumentBuilder
         _kindSet = false;
     }
 
-    public void Image(string src)
+    public void Image(string src, string? alt = null)
     {
+        alt = CollapseWhitespace(alt ?? "").Trim();
         Break();
-        AddBlock(new Block { Kind = BlockKind.Image, ImageSrc = src, Text = "[IMAGE]" });
+        AddBlock(new Block { Kind = BlockKind.Image, ImageSrc = src, Text = alt.Length > 0 ? $"[IMAGE: {alt}]" : "[IMAGE]" });
     }
 
     public void Rule()

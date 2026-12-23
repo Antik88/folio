@@ -12,6 +12,8 @@ public sealed class Line
     public readonly TextStyle[]? Styles; // per UTF-16 char of Text
     public readonly LineKind Kind;
     public string? ImageSrc;
+    public (int Cols, int Rows) ImageCells; // (0, 0): only the placeholder text
+    public int ImageRow; // which row of the image this line is
     public int MarkerLetters; // letters of a list marker: not book text, so not progress
     public int Chapter; // chapter it came from (matters when chapters are joined)
 
@@ -47,7 +49,7 @@ public sealed class Layout
 
     public int Count => Lines.Count;
 
-    public static Layout Build(Document doc, int width, int chapter = 0)
+    public static Layout Build(Document doc, int width, int chapter = 0, Func<string, (int Cols, int Rows)>? imageCells = null)
     {
         var lay = new Layout { Width = width };
         var blockRow = new int[doc.Blocks.Count + 1];
@@ -81,8 +83,10 @@ public sealed class Layout
                     break;
                 case BlockKind.Image:
                 {
-                    var l = new Line(TextWidth.Center("[IMAGE]", width), null, LineKind.Image) { ImageSrc = b.ImageSrc };
-                    Add(l);
+                    var text = TextWidth.Center(TextWidth.Fit(b.Text, width, pad: false), width);
+                    var cells = imageCells?.Invoke(b.ImageSrc!) ?? default;
+                    for (int r = 0; r < Math.Max(1, cells.Rows); r++)
+                        Add(new Line(r == 0 ? text : "", null, LineKind.Image) { ImageSrc = b.ImageSrc, ImageCells = cells, ImageRow = r });
                     break;
                 }
                 case BlockKind.Heading:

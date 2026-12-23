@@ -25,6 +25,10 @@ with its own code: EPUB/FB2 — zip + XML, HTML — its own error-tolerant parse
 MOBI/AZW3 — its own PalmDOC/HUFF-CDIC decoder and KF8 assembly (without KindleUnpack).
 Books with DRM do not open.
 
+From a web page, folio shows only the article: no menus, cookie banners, share buttons, related links,
+comments or footers (a small version of the scoring in Mozilla Readability). If it finds no article, it
+shows the whole page. It does not run JavaScript, so a page that loads its text by script stays empty.
+
 ## Installation
 
 ```

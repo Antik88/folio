@@ -276,7 +276,7 @@ public sealed class LibraryKeymap
         ("Down", "j"), ("Up", "k"), ("Top", "g"), ("Bottom", "G"), ("Open", "l"),
         ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("Filter", "f"), ("Sort", "s"), ("ReverseSort", "S"),
         ("Details", "i"), ("Covers", "c"), ("Tracker", "t"),
-        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"),
+        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"), ("Delete", "D"),
         ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
     ];
 

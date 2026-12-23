@@ -313,6 +313,13 @@ public sealed class Library : IDisposable
                 finished_at=CASE WHEN status IS NULL AND COALESCE(progress, 0) < $t THEN NULL ELSE finished_at END WHERE key=$k
             """, ("$t", FinishedThreshold), ("$k", key));
 
+    /// <summary>Forget a book. Its recorded sessions stay: they are the user's history.</summary>
+    public void DeleteBook(string key) => InTransaction(() =>
+    {
+        foreach (var table in new[] { "books", "reading_states", "bookmarks" })
+            Exec($"DELETE FROM {table} WHERE key=$k", ("$k", key));
+    });
+
     public List<Book> Books(bool includeHidden = false)
     {
         var stats = new Dictionary<string, (double total, int n, double sec, double letters)>();

@@ -89,6 +89,7 @@ a little differently than in epy.
 | `r` | set the total progress back to the current position |
 | `R` | reset progress (with confirmation; bookmarks and sessions stay) |
 | `dd` / `u` | remove from the list (progress is kept) / restore |
+| `D` | delete the book: file to the Recycle Bin, progress and bookmarks deleted (with confirmation; sessions stay) |
 | `a` / `Ctrl-r` | add a folder / rescan |
 | `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` |
 | `q` `ZZ` | quit |

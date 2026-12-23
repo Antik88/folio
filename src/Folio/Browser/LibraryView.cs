@@ -92,6 +92,8 @@ public sealed class LibraryView
            dd                remove from list (progress kept), u to undo
 
          Library
+           D                 delete the book: file to the Recycle Bin, progress and
+                             bookmarks deleted (asks first; sessions stay)
            a                 add a folder to watch (scanned recursively)
            Ctrl-r            rescan watched folders
            ?                 this help
@@ -431,9 +433,9 @@ public sealed class LibraryView
     }
 
     /// <summary>Full-screen scrollable text; j/k/gg/G/Ctrl-d/Ctrl-u, q/Esc closes.</summary>
-    void Popup(string title, IReadOnlyList<string> lines)
+    void Popup(string title, IReadOnlyList<string> lines, bool center = false)
     {
-        int top = 0;
+        int top = 0, width = lines.Max(TextWidth.Of);
         while (true)
         {
             _scr.Resize();
@@ -441,7 +443,8 @@ public sealed class LibraryView
             int rows = _scr.Rows, cols = _scr.Cols;
             Put(0, 0, TextWidth.Fit($" {title}", cols), Header);
             int body = rows - 2;
-            for (int i = 0; i < body && top + i < lines.Count; i++) Put(1 + i, 1, TextWidth.Fit(lines[top + i], cols - 2, pad: false));
+            int x = center ? Math.Max(1, (cols - width) / 2) : 1, y = center ? Math.Max(1, 1 + (body - lines.Count) / 2) : 1;
+            for (int i = 0; i < body && top + i < lines.Count; i++) Put(y + i, x, TextWidth.Fit(lines[top + i], cols - x - 1, pad: false));
             Put(rows - 1, 0, TextWidth.Fit(" j/k scroll · q close", cols - 1), Muted);
             _scr.Flush();
             var k = _term.ReadKey();
@@ -591,7 +594,7 @@ public sealed class LibraryView
                 Popup("Help", HelpLines());
                 break;
             case "stats" or "tracker":
-                Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals));
+                Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals), center: true);
                 break;
             case "export" when arg.Length > 0:
                 try { Message = $"Exported {_lib.ExportSessions(arg)} session(s) to {arg}"; }
@@ -754,7 +757,7 @@ public sealed class LibraryView
                         Message = _showCovers ? "Covers on" : "Covers off";
                     }
                     break;
-                case "t": Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals)); break;
+                case "t": Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals), center: true); break;
                 case "m": ToggleFinished(); break;
                 case "U":
                 {
@@ -785,6 +788,7 @@ public sealed class LibraryView
                     }
                     break;
                 }
+                case "D": DeleteCurrent(); break;
                 case "u":
                     if (_undo.Count > 0)
                     {
@@ -835,6 +839,42 @@ public sealed class LibraryView
             Message = $"Finished: {b.DisplayTitle}";
         }
         Reload();
+    }
+
+    void DeleteCurrent()
+    {
+        var b = Current;
+        if (b == null) return;
+        bool url = Ebooks.IsUrl(b.Path), file = !url && File.Exists(b.Path);
+        // network and USB drives have no Recycle Bin: Windows deletes the file at once there
+        bool recycle = file && OperatingSystem.IsWindows() && Path.GetPathRoot(Path.GetFullPath(b.Path)) is [_, ':', ..] root
+            && new DriveInfo(root).DriveType == DriveType.Fixed;
+        var (before, after) = file
+            ? ("Delete '", $"' (file {(recycle ? "to Recycle Bin" : "permanently")}), progress and bookmarks?")
+            : ("Delete progress and bookmarks of '", url ? "' (web page, no file)?" : "' (file is missing)?");
+        int room = _scr.Cols - 1 - (before + after + " [y/N] ").Length;
+        if (!Confirm(before + TextWidth.Fit(b.DisplayTitle, Math.Clamp(room, 1, 40), pad: false) + after)) return;
+        try
+        {
+            (_store ?? new CoverStore(AppPaths.Covers)).Forget(b.Key);
+            if (file)
+            {
+                // the shell reports a file in use in a window of its own: find out first
+                using (File.Open(b.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+                if (recycle)
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(b.Path,
+                        Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                else File.Delete(b.Path);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            Message = "Not deleted: " + e.Message;
+            return;
+        }
+        _lib.DeleteBook(b.Key);
+        Reload();
+        Message = $"Deleted '{TextWidth.Fit(b.DisplayTitle, 40, pad: false)}'";
     }
 
     void RemoveCurrent()

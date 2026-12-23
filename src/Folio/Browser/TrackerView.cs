@@ -52,7 +52,7 @@ public static class TrackerView
         lines.Add("");
         lines.Add("In progress");
         foreach (var b in current)
-            lines.Add($"  {Fmt.Bar(b.Progress, 12)} {Fmt.Pct(b.Progress)}  {TextWidth.Fit(b.DisplayTitle, 40, pad: false)}{(b.EtaSeconds is { } e ? $"  ~{Fmt.Dur(e)} left" : "")}");
+            lines.Add($"  {Fmt.Bar(b.Total, 12)} {Fmt.Pct(b.Total)}  {TextWidth.Fit(b.DisplayTitle, 40, pad: false)}{(b.EtaSeconds is { } e ? $"  ~{Fmt.Dur(e)} left" : "")}");
         return lines;
     }
 }

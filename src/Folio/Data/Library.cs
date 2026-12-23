@@ -25,7 +25,10 @@ public sealed class Book
     public DateTime? Added;
     public string? StatusOverride;
     public DateTime? FinishedAt;
+    /// <summary>Where the reader is now.</summary>
     public double? Progress;
+    /// <summary>The furthest point reached; only a reset lowers it.</summary>
+    public double? Total;
     public DateTime? LastRead;
     public double TimeSpent;
     public int Sessions;
@@ -47,7 +50,7 @@ public sealed class Book
         get
         {
             if (StatusOverride is Data.Status.Finished or Data.Status.Unread or Data.Status.Reading) return StatusOverride;
-            if (Progress >= FinishedThreshold) return Data.Status.Finished;
+            if (Total >= FinishedThreshold) return Data.Status.Finished;
             if (Progress != null || LastRead != null) return Data.Status.Reading;
             return Data.Status.Unread;
         }
@@ -88,7 +91,8 @@ public sealed class Library : IDisposable
                 status TEXT,
                 finished_at TEXT,
                 last_read TEXT,
-                progress REAL
+                progress REAL,
+                total REAL
             );
             CREATE TABLE IF NOT EXISTS reading_states (
                 key TEXT PRIMARY KEY,
@@ -118,6 +122,9 @@ public sealed class Library : IDisposable
             CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
             """);
+        // databases from before the total: start it at the last position
+        if (Scalar<long>("SELECT COUNT(*) FROM pragma_table_info('books') WHERE name='total'") == 0)
+            InTransaction(() => Exec("ALTER TABLE books ADD COLUMN total REAL; UPDATE books SET total=progress;"));
     }
 
     public void Dispose() => _db.Dispose();
@@ -288,8 +295,15 @@ public sealed class Library : IDisposable
     public void ResetProgress(string key)
     {
         Exec("DELETE FROM reading_states WHERE key=$k", ("$k", key));
-        Exec("UPDATE books SET status=NULL, finished_at=NULL, last_read=NULL, progress=NULL WHERE key=$k", ("$k", key));
+        Exec("UPDATE books SET status=NULL, finished_at=NULL, last_read=NULL, progress=NULL, total=NULL WHERE key=$k", ("$k", key));
     }
+
+    /// <summary>Lower the total to the current position, e.g. after a jump to the end.</summary>
+    public void ResetTotal(string key) =>
+        Exec("""
+            UPDATE books SET total=progress,
+                finished_at=CASE WHEN status IS NULL AND COALESCE(progress, 0) < $t THEN NULL ELSE finished_at END WHERE key=$k
+            """, ("$t", FinishedThreshold), ("$k", key));
 
     public List<Book> Books(bool includeHidden = false)
     {
@@ -305,7 +319,7 @@ public sealed class Library : IDisposable
             }
 
         var result = new List<Book>();
-        using (var cmd = Cmd($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
+        using (var cmd = Cmd($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
         using (var rd = cmd.ExecuteReader())
         {
             while (rd.Read())
@@ -325,6 +339,7 @@ public sealed class Library : IDisposable
                     FinishedAt = ParseDt(rd.GetValue(7)),
                     LastRead = ParseDt(rd.GetValue(8)),
                     Progress = Dbl(rd.GetValue(9)),
+                    Total = Dbl(rd.GetValue(10)),
                     TimeSpent = st.total,
                     Sessions = st.n,
                     Pace = PaceOf(st.read),
@@ -362,13 +377,15 @@ public sealed class Library : IDisposable
         return new ReadingState(rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2), rd.IsDBNull(3) ? null : rd.GetDouble(3));
     }
 
-    public void SaveReadingState(string key, string path, ReadingState rs, double? progress, BookMeta meta)
+    public void SaveReadingState(string key, string path, ReadingState rs, double? progress, BookMeta meta, double? total = null)
     {
         Exec("INSERT OR REPLACE INTO reading_states VALUES ($k, $c, $w, $r, $p)",
             ("$k", key), ("$c", rs.Chapter), ("$w", rs.TextWidth), ("$r", rs.Row), ("$p", rs.RelPctg));
         UpsertBook(path, Trim(meta.Title), Trim(meta.Creator));
-        Exec("UPDATE books SET last_read=$t, progress=COALESCE($p, progress) WHERE key=$k",
-            ("$t", Now()), ("$p", progress), ("$k", key));
+        Exec("""
+            UPDATE books SET last_read=$t, progress=COALESCE($p, progress),
+                total=NULLIF(MAX(COALESCE(total, -1), COALESCE($p, -1), COALESCE($total, -1)), -1) WHERE key=$k
+            """, ("$t", Now()), ("$p", progress), ("$total", total), ("$k", key));
     }
 
     static string? Trim(string? s) => string.IsNullOrWhiteSpace(s) ? null : string.Join(' ', s.Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -404,17 +421,19 @@ public sealed class Library : IDisposable
 
     // ------------------------------------------------------------ sessions
     public double? ProgressOf(string key) => Scalar<double?>("SELECT progress FROM books WHERE key=$k", ("$k", key));
+    public double? TotalOf(string key) => Scalar<double?>("SELECT total FROM books WHERE key=$k", ("$k", key));
 
     public void RecordSession(string key, DateTime started, double seconds, double? pStart, double? pEnd)
     {
         if (seconds < MinSessionSeconds) return;
         Exec("INSERT INTO sessions (key, started, seconds, progress_start, progress_end) VALUES ($k, $s, $sec, $a, $b)",
             ("$k", key), ("$s", Iso(started)), ("$sec", seconds), ("$a", pStart), ("$b", pEnd));
-        // reading again drops a manual "unread" mark; a book that only stayed at its end is "reading",
-        // because its progress alone would make it finished again
-        bool stayedAtEnd = pStart >= FinishedThreshold && !(pEnd < FinishedThreshold);
+        // reading again drops a manual "unread" mark; the total of a book that was read before would make it
+        // finished at once, so it is "reading" until the reader reaches the end again
+        bool readBefore = Math.Max(TotalOf(key) ?? 0, pStart ?? 0) >= FinishedThreshold;
+        bool reachedEnd = pEnd >= FinishedThreshold && (pStart ?? 0) < FinishedThreshold;
         Exec("UPDATE books SET status=$s WHERE key=$k AND status=$u",
-            ("$s", stayedAtEnd ? Status.Reading : null), ("$k", key), ("$u", Status.Unread));
+            ("$s", readBefore && !reachedEnd ? Status.Reading : null), ("$k", key), ("$u", Status.Unread));
         if (!(pEnd >= FinishedThreshold)) return;
         // reading up to the end overrides an old "not finished" mark; reopening the last page does not
         if ((pStart ?? 0) < FinishedThreshold)
@@ -490,7 +509,7 @@ public sealed class Library : IDisposable
                     foreach (var (fp, t, a, lr, p) in rows)
                     {
                         UpsertBook(fp, t, a);
-                        Exec("UPDATE books SET last_read=COALESCE(last_read, $lr), progress=COALESCE(progress, $p) WHERE key=$k",
+                        Exec("UPDATE books SET last_read=COALESCE(last_read, $lr), progress=COALESCE(progress, $p), total=COALESCE(total, $p) WHERE key=$k",
                             ("$lr", lr), ("$p", p), ("$k", PathKey(fp)));
                         books++;
                     }

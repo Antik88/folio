@@ -87,12 +87,13 @@ public sealed class LibraryView
          Tracking
            m                 toggle finished
            U                 mark unread
+           r                 set the total back to the current position
            R                 reset progress (asks first; bookmarks and sessions stay)
            dd                remove from list (progress kept), u to undo
 
          Library
            a                 add a folder to watch (scanned recursively)
-           r                 rescan watched folders
+           Ctrl-r            rescan watched folders
            ?                 this help
            :                 commands: :q  :add DIR  :rmdir DIR  :folders
                              :rescan  :sort NAME  :filter NAME  :N (go to book N)
@@ -101,7 +102,7 @@ public sealed class LibraryView
            q  ZZ             quit
 
          Keys follow the physical keyboard, so they work with a Russian or Belarusian layout too.
-         Colours, keys, goals: theme.json, keys.json, tracker.json, config.json (folio --config).
+         Settings: config.json, reader.json, theme.json, keys.json, tracker.json (folio --config).
         """;
 
     readonly Terminal _term;
@@ -180,7 +181,7 @@ public sealed class LibraryView
         {
             "title" => items.OrderBy(b => b.DisplayTitle, StringComparer.CurrentCultureIgnoreCase),
             "author" => items.OrderBy(b => b.Author ?? "\uffff", StringComparer.CurrentCultureIgnoreCase).ThenBy(b => b.DisplayTitle, StringComparer.CurrentCultureIgnoreCase),
-            "progress" => items.OrderByDescending(b => b.Progress ?? 0),
+            "progress" => items.OrderByDescending(b => b.Total ?? 0),
             "added" => items.OrderByDescending(b => b.Added ?? min),
             _ => items.OrderByDescending(b => b.LastRead ?? min).ThenByDescending(b => b.Added ?? min),
         };
@@ -333,10 +334,10 @@ public sealed class LibraryView
             int x = 3 + midW + 1;
             if (wide)
             {
-                Put(y, x, Fmt.Bar(b.Progress, 12), S(status == Status.Finished ? Done : Accent));
+                Put(y, x, Fmt.Bar(b.Total, 12), S(status == Status.Finished ? Done : Accent));
                 x += 13;
             }
-            Put(y, x, Fmt.Pct(b.Progress), S(default));
+            Put(y, x, Fmt.Pct(b.Total), S(default));
             Put(y, x + 6, TextWidth.Fit(Fmt.When(b.LastRead), 9), S(sel ? default : Muted));
         }
     }
@@ -354,10 +355,11 @@ public sealed class LibraryView
         var sst = status == Status.Finished ? Done : status == Status.Reading ? ReadingC : b.Exists ? Muted : Missing;
         outl.Add(($"{Glyph.GetValueOrDefault(status, "✗")} {status}", sst.With(Attr.Bold)));
         int bw = Math.Max(10, width - 6);
-        outl.Add(($"{Fmt.Bar(b.Progress, bw)} {Fmt.Pct(b.Progress).Trim()}", status == Status.Finished ? Done : Accent));
+        outl.Add(($"{Fmt.Bar(b.Total, bw)} {Fmt.Pct(b.Total).Trim()}", status == Status.Finished ? Done : Accent));
         outl.Add(("", default));
 
         void Kv(string k, string v) => outl.Add(($"{k,-13}{v}", default));
+        if (b.Progress != null) Kv("Now at", Fmt.Pct(b.Progress).Trim());
         Kv("Last read", b.LastRead != null ? Fmt.When(b.LastRead) : "never");
         Kv("Added", b.Added?.ToString("yyyy-MM-dd") ?? "—");
         if (b.FinishedAt != null) Kv("Finished", b.FinishedAt.Value.ToString("yyyy-MM-dd"));
@@ -763,6 +765,15 @@ public sealed class LibraryView
                     Message = $"Marked unread: {b.DisplayTitle}";
                     break;
                 }
+                case "r":
+                {
+                    var b = Current;
+                    if (b == null) break;
+                    _lib.ResetTotal(b.Key);
+                    Reload();
+                    Message = $"Total: {Fmt.Pct(b.Total).Trim()} → {Fmt.Pct(b.Progress).Trim()}";
+                    break;
+                }
                 case "R":
                 {
                     var b = Current;
@@ -790,7 +801,7 @@ public sealed class LibraryView
                     if (!string.IsNullOrEmpty(folder)) AddFolder(folder);
                     break;
                 }
-                case "r": Rescan(); break;
+                case "<C-r>": Rescan(); break;
                 case ":":
                 {
                     var line = Ask(":");
@@ -814,7 +825,7 @@ public sealed class LibraryView
         if (b.Status == Status.Finished)
         {
             // auto-finished by progress needs an explicit override to undo
-            var status = (b.Progress ?? 0) >= _lib.FinishedThreshold ? Status.Reading : null;
+            var status = (b.Total ?? 0) >= _lib.FinishedThreshold ? Status.Reading : null;
             _lib.SetStatus(b.Key, status);
             Message = $"Not finished: {b.DisplayTitle}";
         }

@@ -240,13 +240,15 @@ public sealed class Screen
         int cy = -1, cx = -1;
         for (int y = 0; y < Rows; y++)
         {
+            bool all = _full || HasUnsure(y);
+            bool unsure = false; // the last cell written may have moved the cursor by another width
             for (int x = 0; x < Cols; x++)
             {
                 int i = y * Cols + x;
                 ref var c = ref _back[i];
                 // the bottom-right cell would scroll some terminals
                 if (y == Rows - 1 && x == Cols - 1) continue;
-                if (!_full && c.Same(_front[i])) continue;
+                if (!all && c.Same(_front[i])) continue;
                 if (c.Ch.Length == 0)
                 {
                     // right half of a wide char: drawn with its left half
@@ -255,12 +257,22 @@ public sealed class Screen
                 }
                 bool wide = TextWidth.Of(c.Ch) == 2;
                 if (wide && x + 1 < Cols && y == Rows - 1 && x + 1 == Cols - 1) continue;
-                if (cy != y || cx != x) sb.Append("\x1b[").Append(y + 1).Append(';').Append(x + 1).Append('H');
+                bool sure = Sure(c.Ch);
+                if (cy != y || cx != x || (sure && unsure)) MoveTo(sb, y, x);
                 if (cur != c.St)
                 {
                     AppendSgr(sb, c.St);
                     cur = c.St;
                 }
+                if (!sure && !unsure)
+                {
+                    // the terminal may draw these characters narrower: leave nothing old beside them
+                    int end = x;
+                    while (end < (y == Rows - 1 ? Cols - 1 : Cols) && !Sure(_back[y * Cols + end].Ch)) end++;
+                    sb.Append(' ', end - x);
+                    MoveTo(sb, y, x);
+                }
+                unsure = !sure;
                 sb.Append(c.Ch);
                 _front[i].Pic = null; // the text replaced it
                 cy = y;
@@ -280,6 +292,27 @@ public sealed class Screen
         _full = false;
         return sb.ToString();
     }
+
+    static void MoveTo(StringBuilder sb, int y, int x) => sb.Append("\x1b[").Append(y + 1).Append(';').Append(x + 1).Append('H');
+
+    /// <summary>A changed row with a character, now or before, that the terminal may draw in another width.</summary>
+    bool HasUnsure(int y)
+    {
+        bool changed = false, unsure = false;
+        for (int i = y * Cols; i < (y + 1) * Cols; i++)
+        {
+            changed |= !_back[i].Same(_front[i]);
+            unsure |= !Sure(_back[i].Ch) || !Sure(_front[i].Ch);
+        }
+        return changed && unsure;
+    }
+
+    /// <summary>
+    /// One column wide in every terminal: Latin, Greek, Cyrillic, punctuation, lines and blocks.
+    /// Terminals disagree about emoji, symbols and combining marks.
+    /// </summary>
+    static bool Sure(string ch) =>
+        ch.Length == 1 && ch[0] is (< '\u0300' or (>= '\u0370' and < '\u0530') or (>= '\u2010' and < '\u2028') or (>= '\u2500' and < '\u25A0'));
 
     void AppendSgr(StringBuilder sb, Style s)
     {

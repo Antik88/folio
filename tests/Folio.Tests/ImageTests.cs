@@ -22,7 +22,7 @@ public class ImageTests
     public void An_image_takes_its_rows_and_no_letters()
     {
         var doc = HtmlToDocument.Parse(Html);
-        var lay = Layout.Build(doc, 40, 3, src => src == "a.png" ? (10, 4) : default);
+        var lay = Layout.Build(doc, 40, 3, imageCells: src => src == "a.png" ? (10, 4) : default);
         var image = lay.Lines.Where(l => l.Kind == LineKind.Image).ToList();
         Assert.Equal([0, 1, 2, 3], image.Select(l => l.ImageRow));
         Assert.All(image, l => Assert.Equal(("a.png", 3, (10, 4)), (l.ImageSrc, l.Chapter, l.ImageCells)));

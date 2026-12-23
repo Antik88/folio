@@ -215,7 +215,7 @@ public static class Program
         for (int i = 0; i < items.Count; i++)
         {
             var b = items[i];
-            string pct = (b.Progress is { } p ? $"{(int)(p * 100)}%" : "N/A").PadLeft(4);
+            string pct = (b.Total is { } p ? $"{(int)(p * 100)}%" : "N/A").PadLeft(4);
             string when = b.LastRead!.Value.ToString("hh:mmtt MMM dd", CultureInfo.InvariantCulture);
             string file = AppPaths.ShortPath(b.Path);
             string name = b.Title != null && b.Author != null ? $"{b.Title} - {b.Author} ({file})"

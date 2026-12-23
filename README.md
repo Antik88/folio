@@ -25,6 +25,10 @@ with its own code: EPUB/FB2 — zip + XML, HTML — its own error-tolerant parse
 MOBI/AZW3 — its own PalmDOC/HUFF-CDIC decoder and KF8 assembly (without KindleUnpack).
 Books with DRM do not open.
 
+From a web page, folio shows only the article: no menus, cookie banners, share buttons, related links,
+comments or footers (a small version of the scoring in Mozilla Readability). If it finds no article, it
+shows the whole page. It does not run JavaScript, so a page that loads its text by script stays empty.
+
 ## Installation
 
 ```
@@ -68,9 +72,10 @@ a little differently than in epy.
 | `c` | covers on / off |
 | `t` | reading tracker: goal, streak, calendar, totals |
 | `m` / `U` | finished / unread |
+| `r` | set the total progress back to the current position |
 | `R` | reset progress (with confirmation; bookmarks and sessions stay) |
 | `dd` / `u` | remove from the list (progress is kept) / restore |
-| `a` / `r` | add a folder / rescan |
+| `a` / `Ctrl-r` | add a folder / rescan |
 | `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` |
 | `q` `ZZ` | quit |
 
@@ -80,9 +85,14 @@ The keys are the same as in epy: `j`/`k` line, `h`/`l`/space/arrows page, `Ctrl-
 half a screen, `H`/`L` previous/next chapter, `g`/`G` start/end of the chapter, `t`
 table of contents, `/` regular expression search (`n`/`N` continue through the book), `b`/`B`
 bookmarks, `m`+digit / `` ` ``+digit set a mark / jump to it, `+`/`-`/`=` text width
-(`60=` — exactly 60), `D` two columns, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` percentage,
+(`60=` — exactly 60), `D` two columns, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` progress on / off,
 `o` open an image, `d` dictionary (sdcv/dict/wkdict), `!` read aloud, `M` metadata,
-`q`/`Esc`/`R` back to the library. You can put a count before a command (`5j`, `3l`).
+`q`/`Esc` back to the library. You can put a count before a command (`5j`, `3l`).
+
+The top right corner shows two values. `total` is the furthest point that you reached, and it does not go down
+when you go back. `now` is the current page. `r` sets the total to the current position, for example after a jump
+with `G`. `R` resets both and goes to the start of the book (with confirmation; bookmarks and sessions stay).
+The library and the tracker show the total. If the margin is too narrow, only the numbers are visible.
 
 Commands are bound to physical keys, so they also work with a Russian or Belarusian keyboard layout.
 
@@ -132,24 +142,39 @@ and stops. It does not overwrite that file.
 A `config.json` from an older version is split into the new files automatically. The old file is kept as
 `config.old.json`.
 
-### `config.json`: general
+The reader settings of an older `config.json` move to `reader.json` automatically.
+
+### `reader.json`: the reader
 
 | Setting | Default | |
 | --- | --- | --- |
-| `DefaultTextWidth` | 80 | text width for a new book |
-| `SeamlessBetweenChapters` | false | the whole book as one continuous text |
+| `DefaultTextWidth` | 80 | text width for a new book, and for the `=` key |
+| `ParagraphGap` | true | an empty line between paragraphs |
+| `ParagraphIndent` | 0 | spaces before the first line of a paragraph |
+| `HeadingAlign` | Center | `Center` or `Left` |
+| `ImagesInText` | true | images inside the text: sharp in WezTerm, half blocks elsewhere; off shows only `[IMAGE]` |
+| `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
 | `StartWithDoubleSpread` | false | start with two columns |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
-| `ShowProgressIndicator` | true | percentage in the reader |
+| `SeamlessBetweenChapters` | false | the whole book as one continuous text |
+| `PageOverlap` | 0 | lines of the old page that stay visible after a page turn |
+| `ShowProgressIndicator` | true | total and current progress in the reader |
 | `AutosaveSeconds` | 30 | how often the position is saved while you read |
+| `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
+| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
+
+For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIndent": 3`.
+
+### `config.json`: library and terminal
+
+| Setting | Default | |
+| --- | --- | --- |
 | `LibraryFilter` | all | `all`, `reading`, `unread`, `finished` |
 | `LibrarySort` / `LibraryReverseSort` | recent / false | `recent`, `title`, `author`, `progress`, `added` |
 | `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
 | `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
 | `RescanOnStart` | true | look for new books in the watched folders |
 | `Colors256` | false | 256 colors instead of truecolor |
-| `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
-| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
 
 ### `theme.json`: colors
 
@@ -190,7 +215,7 @@ A key is a character (`"j"`) or a name (`"<C-d>"`, `"<PgDn>"`). Separate several
 
 * There is no mouse support (`MouseSupport`) and no page turn animation (`PageScrollAnimation`;
   epy on Windows also turns it off).
-* `R` in the reader returns to the full library, not to a small history list.
+* `R` in the reader resets the progress. `q` returns to the full library, not to a small history list.
 * Empty lines between paragraphs are not duplicated, `<br>` inside a paragraph is a line break
   without an empty line, FB2 poems are shown in stanzas, `x²`/`H₂O` use Unicode superscripts and subscripts.
 * If a search finds nothing up to the end of the book, the position returns to where the search started.

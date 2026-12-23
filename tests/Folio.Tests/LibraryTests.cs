@@ -121,6 +121,69 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Total_only_goes_down_with_a_reset()
+    {
+        var path = Book("t.epub");
+        var key = Library.PathKey(path);
+        void Read(double? now, double? total = null) =>
+            _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), now, new Formats.BookMeta("T", "A"), total);
+        void Check(double? now, double? total, string status)
+        {
+            var b = _lib.GetBook(key)!;
+            Assert.Equal((now, total, status), (b.Progress, b.Total, b.Status));
+        }
+        Read(null);
+        Check(null, null, Status.Reading);
+        Read(0.4);
+        Read(0.2);
+        Check(0.2, 0.4, Status.Reading);
+        Read(0.3, total: 1); // was at the end and went back before the save
+        _lib.RecordSession(key, DateTime.Now, 60, 0.9, 1);
+        Check(0.3, 1, Status.Finished);
+        _lib.ResetTotal(key);
+        Check(0.3, 0.3, Status.Reading);
+        Assert.Null(_lib.GetBook(key)!.FinishedAt);
+        _lib.ResetProgress(key);
+        Check(null, null, Status.Unread);
+        Assert.Single(_lib.SessionsFor(key));
+    }
+
+    [Fact]
+    public void A_finished_book_marked_unread_stays_unfinished_while_it_is_read_again()
+    {
+        var path = Book("again.epub");
+        var key = Library.PathKey(path);
+        _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), 0.2, new Formats.BookMeta("G", "A"), 1);
+        _lib.SetStatus(key, Status.Unread);
+        _lib.RecordSession(key, DateTime.Now, 60, 0.1, 0.2);
+        Assert.Equal(Status.Reading, _lib.GetBook(key)!.Status);
+    }
+
+    [Fact]
+    public void An_older_database_starts_its_total_at_the_last_position()
+    {
+        var file = Path.Combine(_dir, "old.db");
+        using (var db = new SqliteConnection($"Data Source={file};Pooling=False"))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE books (key TEXT PRIMARY KEY, path TEXT NOT NULL, title TEXT, author TEXT, size INTEGER DEFAULT 0, mtime REAL DEFAULT 0,
+                    added TEXT, hidden INTEGER DEFAULT 0, status TEXT, finished_at TEXT, last_read TEXT, progress REAL);
+                INSERT INTO books (key, path, progress) VALUES ('a', 'a', 0.6), ('b', 'b', NULL);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        for (int i = 0; i < 2; i++)
+            using (var lib = new Library(file))
+            {
+                Assert.Equal(0.6, lib.TotalOf("a"));
+                Assert.Null(lib.TotalOf("b"));
+                lib.SaveReadingState("a", "a", new ReadingState(0, 80, 1, 0.1), 0.1, new Formats.BookMeta("O", "A"));
+            }
+    }
+
+    [Fact]
     public void Sessions_are_exported_as_csv()
     {
         var path = Book("x.epub");

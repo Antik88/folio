@@ -19,7 +19,7 @@ public sealed class ReaderView
 
     readonly Terminal _term;
     readonly Screen _scr;
-    readonly Settings _set;
+    readonly ReaderSettings _set;
     readonly Keymap _km;
     readonly Lib _lib;
     readonly IEbook _book;
@@ -71,7 +71,8 @@ public sealed class ReaderView
     double _active;
     double _savedAt;
     ReadingState? _savedState;
-    readonly double? _progressAtStart;
+    double? _progressAtStart;
+    double? _total; // the furthest point reached
 
     readonly List<string> _tempFiles = new();
     Speaker? _speaker;
@@ -81,7 +82,7 @@ public sealed class ReaderView
     {
         _term = term;
         _scr = scr;
-        _set = cfg.Setting;
+        _set = cfg.Reader;
         _km = cfg.Keys;
         _themes = cfg.Theme;
         _idleSeconds = cfg.Tracker.IdleMinutes * 60.0;
@@ -96,6 +97,7 @@ public sealed class ReaderView
         _win = new Windows(term, scr, _km, () => Render(flush: false));
         _docs = new Document?[book.ChapterCount];
         _progressAtStart = lib.ProgressOf(_key);
+        _total = lib.TotalOf(_key);
         _counting = Task.Run(CountLetters);
     }
 
@@ -103,6 +105,8 @@ public sealed class ReaderView
     int Cols => _scr.Cols;
     int TextRows => Math.Max(1, _scr.Rows - 1);
     int Page => TextRows * _spread;
+    /// <summary>Rows of a page turn. Reading aloud must not repeat lines.</summary>
+    int Step => _speaking ? Page : Math.Max(1, Page - Math.Max(0, _set.PageOverlap));
 
     // ---------------------------------------------------------------- data
     Document Doc(int i)
@@ -183,7 +187,7 @@ public sealed class ReaderView
     }
 
     Layout BuildLayout(int chapter, int width) =>
-        Layout.Build(Doc(chapter), width, chapter, _images == null ? null : src => _images.Cells(chapter, src, width, TextRows));
+        Layout.Build(Doc(chapter), width, chapter, _set, _images == null ? null : src => _images.Cells(chapter, src, width, TextRows));
 
     // Saved positions count an image as one row: its height depends on the window and
     // is not known until the image is loaded.
@@ -256,6 +260,7 @@ public sealed class ReaderView
         var cum = Volatile.Read(ref _cumLetters);
         if (cum == null || _lines.Count == 0) return null;
         int upto = Math.Clamp(_row + Page - 1, 0, _lines.Count);
+        if (_row == 0 && _firstChapter == 0 && _prefix[upto] < _totalLetters) return 0; // the first page is not read yet
         return Math.Min(1, (cum[_firstChapter] + _prefix[upto]) / (double)_totalLetters); // a split word adds a "-"
     }
 
@@ -264,7 +269,7 @@ public sealed class ReaderView
         if (_lines.Count == 0) return;
         try { _counting.Wait(TimeSpan.FromSeconds(30)); } catch (AggregateException) { }
         _progress = Progress() ?? _progress;
-        _lib.SaveReadingState(_key, _book.Path, State(), _progress, _book.Meta);
+        _lib.SaveReadingState(_key, _book.Path, State(), _progress, _book.Meta, _total);
     }
 
     // ---------------------------------------------------------------- run
@@ -277,7 +282,7 @@ public sealed class ReaderView
         _width = _singleWidth;
         if (_spread == 2 && !SetSpread(2)) _spread = 1;
         if (saved != null && saved.Chapter < _docs.Length)
-            Go(saved.Chapter, saved.Row, saved.TextWidth == _width ? null : saved.RelPctg);
+            Go(saved.Chapter, saved.Row, rel: saved.RelPctg); // the row is only a fallback: the layout settings may have changed
         else
             Go(0);
 
@@ -316,6 +321,7 @@ public sealed class ReaderView
                 AutoSave();
                 if (_images?.Take() == true) Relayout();
                 Render(flush: !_term.KeyWaiting); // pictures take longer to send than a held key takes to repeat
+                if (_progress is { } now) _total = Math.Max(_total ?? 0, now); // here, not in Render: a search only looks around
                 if (_speaking)
                 {
                     k = Speak();
@@ -359,7 +365,6 @@ public sealed class ReaderView
                 }
                 return;
             }
-            if (_km.Is("Library", k)) return;
 
             pending = Handle(k, count, hadCount, countText);
         }
@@ -402,7 +407,7 @@ public sealed class ReaderView
         {
             for (int i = 0; i < count; i++)
             {
-                if (_lines.Count - _row > Page) _row += Page;
+                if (_lines.Count - _row > Page) _row += Step;
                 else if (!_seamless && _chapter < last) { Go(_chapter + 1); SaveQuietly(); }
                 else break;
             }
@@ -415,10 +420,10 @@ public sealed class ReaderView
                 {
                     // land on the last full page of the previous chapter, aligned like epy
                     Go(_chapter - 1);
-                    _row = Page * ((_lines.Count - 1) / Page);
+                    _row = Step * ((Math.Max(0, _lines.Count - Page) + Step - 1) / Step);
                     SaveQuietly();
                 }
-                else if (_row >= Page) _row -= Page;
+                else if (_row >= Step) _row -= Step;
                 else { _row = 0; break; }
             }
         }
@@ -452,7 +457,8 @@ public sealed class ReaderView
         else if (_km.Is("SetWidth", k))
         {
             if (_spread != 1) return null;
-            if (!hadCount) SetWidth(_singleWidth != 80 && Cols - 4 >= 80 ? 80 : Cols - 4);
+            int usual = Math.Max(20, _set.DefaultTextWidth);
+            if (!hadCount) SetWidth(_singleWidth != usual && Cols - 4 >= usual ? usual : Cols - 4);
             else SetWidth(Math.Clamp(count, 20, Cols - 4));
         }
         else if (_km.Is("RegexSearch", k)) return StartSearch();
@@ -475,7 +481,29 @@ public sealed class ReaderView
         {
             var d = _term.ReadKey();
             if (d.IsDigit && _marks.TryGetValue(d.Name[0], out var m))
-                Go(m.Chapter, m.Row, m.TextWidth == _width ? null : m.RelPctg);
+                Go(m.Chapter, m.Row, rel: m.RelPctg);
+        }
+        else if (_km.Is("ResetTotal", k))
+        {
+            if (Progress() is not { } p) return null;
+            _status = $" Total: {Percent(_total ?? p)} → {Percent(p)} ";
+            _total = p;
+            SaveQuietly();
+            _lib.ResetTotal(_key);
+        }
+        else if (_km.Is("ResetProgress", k))
+        {
+            _status = " Reset the progress and go to the start of the book? [y/N] ";
+            Render();
+            _status = null;
+            if (_term.ReadKey().Name is not ("y" or "Y")) return null;
+            _lib.ResetProgress(_key);
+            _total = null;
+            _progressAtStart = 0;
+            Go(0);
+            _progress = Progress();
+            SaveQuietly();
+            _status = " Progress reset ";
         }
         else if (_km.Is("ShowHideProgress", k)) _showProgress = !_showProgress;
         else if (_km.Is("TTSToggle", k))
@@ -500,7 +528,7 @@ public sealed class ReaderView
     {
         _savedAt = _clock.Elapsed.TotalSeconds;
         _savedState = State();
-        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta); }
+        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total); }
         catch (Exception) { }
     }
 
@@ -665,7 +693,7 @@ public sealed class ReaderView
         sb.Append(" \n[Reading]\n");
         sb.Append($"Chapter: {CurrentChapter + 1}/{_docs.Length}\n");
         sb.Append($"Text width: {_width}\n");
-        if (Progress() is { } p) sb.Append($"Progress: {p * 100:0.0}%\n");
+        if (Progress() is { } p) sb.Append($"Progress: {p * 100:0.0}% now, {Math.Max(_total ?? 0, p) * 100:0.0}% total\n");
         return sb.ToString();
     }
 
@@ -710,7 +738,7 @@ public sealed class ReaderView
             if (r.Chosen is { } i)
             {
                 var b = marks[i].State;
-                Go(b.Chapter, b.Row, b.TextWidth == _width ? null : b.RelPctg);
+                Go(b.Chapter, b.Row, rel: b.RelPctg);
                 SaveQuietly();
             }
             return null;
@@ -941,6 +969,8 @@ public sealed class ReaderView
         _scr.Flush();
     }
 
+    static string Percent(double p) => $"{(int)(p * 100)}%";
+
     public void Render(bool flush = true)
     {
         if (_scr.Resize()) { }
@@ -961,10 +991,13 @@ public sealed class ReaderView
 
         if (_count.Length > 0) _scr.Put(0, 0, _count);
         _progress = Progress() ?? _progress;
-        if (_showProgress && _progress is { } p && (Cols - _width - 2) / 2 > 3)
+        int room = Cols - _width - (_spread == 1 ? x : TextXAlt()); // columns right of the text
+        if (_showProgress && _progress is { } p && room > 4)
         {
-            var s = $"{(int)(p * 100)}%";
-            _scr.Put(0, Cols - s.Length, s);
+            string total = Percent(Math.Max(_total ?? 0, p)), now = Percent(p);
+            if (room > 10) (total, now) = ($"total {total,4}", $"now {now,4}");
+            _scr.Put(0, Cols - total.Length, total);
+            _scr.Put(1, Cols - now.Length, now);
         }
         if (_status != null) _scr.Put(Rows - 1, 0, TextWidth.Fit(_status, Cols - 1, pad: false), new Style(Attr: Attr.Reverse));
         if (flush) _scr.Flush();

@@ -32,7 +32,7 @@ public static class External
     static string FirstWord(string s) => s.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
 
     /// <summary>Command line that opens an image, or "" to use the OS default handler.</summary>
-    public static string? ImageViewer(Settings s)
+    public static string? ImageViewer(ReaderSettings s)
     {
         if (s.DefaultViewer != "auto" && Which(FirstWord(s.DefaultViewer)) != null) return s.DefaultViewer;
         if (OperatingSystem.IsWindows()) return "";
@@ -73,7 +73,7 @@ public static class External
         Process.Start(psi);
     }
 
-    public static string? DictionaryClient(Settings s)
+    public static string? DictionaryClient(ReaderSettings s)
     {
         if (s.DictionaryClient != "auto" && Which(FirstWord(s.DictionaryClient)) != null) return s.DictionaryClient;
         foreach (var d in DictPresets)
@@ -165,7 +165,7 @@ public abstract class Speaker
 
     /// <param name="s">Preferred engine and its arguments.</param>
     /// <param name="language">The book's language tag ("be", "de-DE"), used to pick a voice.</param>
-    public static Speaker? Create(Settings s, string? language = null)
+    public static Speaker? Create(ReaderSettings s, string? language = null)
     {
         var all = new List<Func<Speaker?>>
         {

@@ -49,28 +49,46 @@ public static class AppPaths
     }
 }
 
-public sealed class Settings
-{
-    // ---- epy's settings (same names and meaning)
-    public string DefaultViewer { get; set; } = "auto";
-    public string DictionaryClient { get; set; } = "auto";
-    public bool ShowProgressIndicator { get; set; } = true;
-    public bool StartWithDoubleSpread { get; set; } = false;
-    public bool SeamlessBetweenChapters { get; set; } = false;
-    public string? PreferredTTSEngine { get; set; }
-    public List<string> TTSEngineArgs { get; set; } = new();
+public enum HeadingAlign { Center, Left }
 
-    // ---- reader
-    /// <summary>Default text width for books opened for the first time.</summary>
+/// <summary>reader.json: how the reader looks and behaves.</summary>
+public sealed class ReaderSettings
+{
+    // ---- text
+    /// <summary>Text width for books opened for the first time, and for the "=" key.</summary>
     public int DefaultTextWidth { get; set; } = 80;
+    /// <summary>An empty line between paragraphs.</summary>
+    public bool ParagraphGap { get; set; } = true;
+    /// <summary>Spaces before the first line of a paragraph.</summary>
+    public int ParagraphIndent { get; set; } = 0;
+    public HeadingAlign HeadingAlign { get; set; } = HeadingAlign.Center;
+    /// <summary>Shown at the end of each chapter; "" shows nothing.</summary>
+    public string? ChapterEnd { get; set; } = "***";
+
+    // ---- pages
+    public bool StartWithDoubleSpread { get; set; } = false;
     /// <summary>Empty columns at the left and right edge in the two-column view, and between the columns.</summary>
     public int SpreadMargin { get; set; } = 10;
     public int SpreadGap { get; set; } = 7;
     /// <summary>Draw images inside the text; off shows only [IMAGE].</summary>
     public bool ImagesInText { get; set; } = true;
+    public bool SeamlessBetweenChapters { get; set; } = false;
+    /// <summary>Lines of the old page that stay visible after a page turn.</summary>
+    public int PageOverlap { get; set; } = 0;
+    public bool ShowProgressIndicator { get; set; } = true;
     /// <summary>Save the position this often while reading.</summary>
     public int AutosaveSeconds { get; set; } = 30;
 
+    // ---- external programs
+    public string DefaultViewer { get; set; } = "auto";
+    public string DictionaryClient { get; set; } = "auto";
+    public string? PreferredTTSEngine { get; set; }
+    public List<string> TTSEngineArgs { get; set; } = new();
+}
+
+/// <summary>config.json: the library and the terminal.</summary>
+public sealed class Settings
+{
     // ---- library
     /// <summary>all, reading, unread or finished.</summary>
     public string LibraryFilter { get; set; } = "all";
@@ -183,6 +201,9 @@ public sealed class KeysConfig
     {
         Reader ??= new();
         Library ??= new();
+        // files from before ResetTotal have the old default keys, which now reset the progress
+        Reader.Remove("Library"); // same as Quit
+        if (!Library.ContainsKey("ResetTotal") && Library.GetValueOrDefault("Rescan") == "r") Library.Remove("Rescan");
         foreach (var (action, def) in Keymap.Defaults) Reader.TryAdd(action, def);
         foreach (var (action, def) in LibraryKeymap.Defaults) Library.TryAdd(action, def);
     }
@@ -200,7 +221,7 @@ public sealed class Keymap
         ("TableOfContents", "t"), ("Follow", "f"), ("OpenImage", "o"), ("RegexSearch", "/"),
         ("ShowHideProgress", "s"), ("MarkPosition", "m"), ("JumpToPosition", "`"), ("AddBookmark", "b"),
         ("ShowBookmarks", "B"), ("Quit", "q"), ("Help", "?"), ("SwitchColor", "c"), ("TTSToggle", "!"),
-        ("DoubleSpreadToggle", "D"), ("Library", "R"),
+        ("DoubleSpreadToggle", "D"), ("ResetTotal", "r"), ("ResetProgress", "R"),
     ];
 
     static readonly Dictionary<string, string[]> Builtin = new()
@@ -253,8 +274,8 @@ public sealed class LibraryKeymap
         ("Down", "j"), ("Up", "k"), ("Top", "g"), ("Bottom", "G"), ("Open", "l"),
         ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("Filter", "f"), ("Sort", "s"), ("ReverseSort", "S"),
         ("Details", "i"), ("Covers", "c"), ("Tracker", "t"),
-        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"),
-        ("AddFolder", "a"), ("Rescan", "r"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
+        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "d"), ("Undo", "u"),
+        ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "?"), ("Quit", "q"),
     ];
 
     readonly Dictionary<string, string> _map = new();
@@ -278,14 +299,15 @@ public sealed class LibraryKeymap
 }
 
 /// <summary>
-/// folio's settings, one file per topic: config.json (general), theme.json (colours),
+/// folio's settings, one file per topic: config.json (general), reader.json (reader), theme.json (colours),
 /// keys.json (key bindings), tracker.json (goals and time tracking).
 /// </summary>
 public sealed class Config
 {
-    public static readonly string[] Files = ["config.json", "theme.json", "keys.json", "tracker.json"];
+    public static readonly string[] Files = ["config.json", "reader.json", "theme.json", "keys.json", "tracker.json"];
 
     public Settings Setting { get; private set; } = new();
+    public ReaderSettings Reader { get; private set; } = new();
     public ThemeConfig Theme { get; private set; } = new();
     public KeysConfig KeyBindings { get; private set; } = new();
     public TrackerConfig Tracker { get; private set; } = new();
@@ -305,27 +327,33 @@ public sealed class Config
     public static Config Load(string? root = null)
     {
         root ??= AppPaths.Root;
-        string main = Path.Combine(root, Files[0]);
+        string main = Path.Combine(root, Files[0]), reader = Path.Combine(root, Files[1]);
         var cfg = new Config();
         bool old = false;
         if (!File.Exists(main)) cfg.TakeEpy();
-        else if (Parse(main, t => JsonNode.Parse(t) as JsonObject) is { } o && (o["Setting"] ?? o["Keymap"]) is JsonObject)
+        else if (Parse(main, t => JsonNode.Parse(t) as JsonObject) is { } o)
         {
-            // versions before theme.json, keys.json and tracker.json had everything in config.json
-            Parse(main, _ => { cfg.TakeSingleFile(o); return true; });
-            old = true;
-            TryIo(() => File.Copy(main, Path.Combine(root, "config.old.json"), overwrite: true));
+            if ((o["Setting"] ?? o["Keymap"]) is JsonObject)
+            {
+                // the first versions had everything in config.json
+                Parse(main, _ => { cfg.TakeSingleFile(o); return true; });
+                old = true;
+                TryIo(() => File.Copy(main, Path.Combine(root, "config.old.json"), overwrite: true));
+            }
+            // versions before reader.json had the reader's settings in config.json
+            else if (!File.Exists(reader)) Parse(main, _ => { cfg.Reader = Merge(cfg.Reader, o); return true; });
         }
 
+        cfg.Reader = Sync(reader, cfg.Reader); // before config.json, which drops the settings that moved here
         cfg.Setting = Sync(main, cfg.Setting, read: !old);
-        cfg.Theme = Sync(Path.Combine(root, Files[1]), cfg.Theme, fix: t =>
+        cfg.Theme = Sync(Path.Combine(root, Files[2]), cfg.Theme, fix: t =>
         {
             t.Library ??= new();
             t.Reader?.RemoveAll(x => x == null);
             if (t.Reader is not { Count: > 0 }) t.Reader = ThemeConfig.BuiltIn();
         });
-        cfg.KeyBindings = Sync(Path.Combine(root, Files[2]), cfg.KeyBindings, fix: k => k.Complete());
-        cfg.Tracker = Sync(Path.Combine(root, Files[3]), cfg.Tracker);
+        cfg.KeyBindings = Sync(Path.Combine(root, Files[3]), cfg.KeyBindings, fix: k => k.Complete());
+        cfg.Tracker = Sync(Path.Combine(root, Files[4]), cfg.Tracker);
         return cfg;
     }
 
@@ -369,6 +397,7 @@ public sealed class Config
         if (o["Setting"] is JsonObject s)
         {
             Setting = Merge(Setting, s);
+            Reader = Merge(Reader, s);
             Tracker = Merge(Tracker, s);
             int Int(string key, int fallback) => s[key] is JsonValue v && v.TryGetValue(out int n) && n is >= -1 and <= 255 ? n : fallback;
             foreach (var (theme, name) in Theme.Reader.Zip(["Default", "Dark", "Light"]))

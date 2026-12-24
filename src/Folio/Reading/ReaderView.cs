@@ -161,6 +161,7 @@ public sealed class ReaderView
                 var lay = BuildLayout(i, width);
                 foreach (var (id, r) in lay.Anchors) _anchors[(i, id)] = lines.Count + r;
                 lines.AddRange(lay.Lines);
+                if (i < _docs.Length - 1) lines.Add(new Line("", null, LineKind.Blank) { Chapter = i });
             }
             _chapterStart[^1] = lines.Count;
             _lines = lines;

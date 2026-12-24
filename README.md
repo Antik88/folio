@@ -173,7 +173,7 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
 | `StartWithDoubleSpread` | false | start with two columns |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
-| `SeamlessBetweenChapters` | false | the whole book as one continuous text |
+| `SeamlessBetweenChapters` | true | scroll through the whole book as one text; false stops at the end of each chapter |
 | `PageOverlap` | 0 | lines of the old page that stay visible after a page turn |
 | `ShowProgressIndicator` | true | total and current progress in the reader |
 | `AutosaveSeconds` | 30 | how often the position is saved while you read |

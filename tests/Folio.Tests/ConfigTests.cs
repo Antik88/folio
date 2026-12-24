@@ -55,12 +55,12 @@ public sealed class ConfigTests : IDisposable
     [Fact]
     public void Reader_settings_move_from_config_json_to_reader_json()
     {
-        File.WriteAllText(File_("config.json"), """{ "DefaultTextWidth": 66, "SeamlessBetweenChapters": true, "TTSEngineArgs": ["-v"], "CoverHeight": 9 }""");
+        File.WriteAllText(File_("config.json"), """{ "DefaultTextWidth": 66, "SeamlessBetweenChapters": false, "TTSEngineArgs": ["-v"], "CoverHeight": 9 }""");
         for (int i = 0; i < 2; i++)
         {
             var cfg = Config.Load(_dir);
             Assert.Equal(66, cfg.Reader.DefaultTextWidth);
-            Assert.True(cfg.Reader.SeamlessBetweenChapters);
+            Assert.False(cfg.Reader.SeamlessBetweenChapters);
             Assert.Equal(["-v"], cfg.Reader.TTSEngineArgs);
             Assert.True(cfg.Reader.ParagraphGap);
             Assert.Equal(9, cfg.Setting.CoverHeight);

@@ -72,7 +72,8 @@ public sealed class ReaderSettings
     public int SpreadGap { get; set; } = 7;
     /// <summary>Draw images inside the text; off shows only [IMAGE].</summary>
     public bool ImagesInText { get; set; } = true;
-    public bool SeamlessBetweenChapters { get; set; } = false;
+    /// <summary>Scroll through the whole book as one text; off stops at the end of each chapter.</summary>
+    public bool SeamlessBetweenChapters { get; set; } = true;
     /// <summary>Lines of the old page that stay visible after a page turn.</summary>
     public int PageOverlap { get; set; } = 0;
     public bool ShowProgressIndicator { get; set; } = true;

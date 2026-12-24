@@ -46,6 +46,8 @@ public sealed partial class Keymap
     /// <summary>Without a key for these the user could not leave; they fall back to their last default key.</summary>
     static readonly string[] Required = ["Quit", "Accept", "Cancel"];
 
+    /// <summary>The action of a user's command is this and its keys, as in keys.json.</summary>
+    public const string Command = "$";
     const string DoPrefix = "action:";
     const char Then = '\t'; // between the keys of a sequence
 

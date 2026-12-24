@@ -30,7 +30,8 @@ public static class Program
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
           folio -v, --version
 
-        Formats: epub, fb2, fb2.zip, mobi, azw, azw3, pdf, docx, doc, md, txt, URL.
+        Formats: epub, fb2, fb2.zip, mobi, azw, azw3, pdf, docx, doc, md, html, txt, URL,
+        and the types in Converters (config.json).
         Library keys: press ? in the library; reader keys: press ? in a book.
         Data and configuration: {0}
         """;
@@ -59,6 +60,7 @@ public static class Program
             return 1;
         }
 
+        Ebooks.Converters = cfg.Setting.Converters ?? new();
         using var lib = new Lib { FinishedThreshold = cfg.Tracker.FinishedThreshold, MinSessionSeconds = cfg.Tracker.MinSessionSeconds, ScanIgnore = cfg.Setting.ScanIgnore ?? [] };
         string startMessage = "";
         if (lib.GetMeta("epy_imported") == null && AppPaths.EpyDir is { } epyDir && args.FirstOrDefault() != "--import-epy")

@@ -77,6 +77,7 @@ public sealed class ConfigTests : IDisposable
     [InlineData("keys.json", """{ "Reader": { "NextMatch": "n", "Help": "<C-?>" } }""")]
     [InlineData("keys.json", """{ "Prompt": { "Accept": "gg" } }""")]
     [InlineData("keys.json", """{ "Reader": 5 }""")]
+    [InlineData("keys.json", """{ "Commands": { "<C-?>": "trans {word}" } }""")]
     public void A_bad_file_is_named_and_not_overwritten(string file, string text)
     {
         File.WriteAllText(File_(file), text);
@@ -117,6 +118,29 @@ public sealed class ConfigTests : IDisposable
     }
 
     [Fact]
+    public void A_command_wins_over_the_other_actions_of_its_key()
+    {
+        File.WriteAllText(File_("keys.json"), """{ "Reader": { "ScrollDown": "x" }, "Commands": { "gt": "one", "x <F5>": "two", "z": "" } }""");
+        var keys = Config.Load(_dir).ReaderKeys;
+        keys.Feed(new Key("g"));
+        Assert.Equal("$gt", keys.ActionOf(keys.Feed(new Key("t"))));
+        Assert.Equal("$x <F5>", keys.ActionOf(new Key("x")));
+        Assert.Equal("$x <F5>", keys.ActionOf(new Key("<F5>")));
+        Assert.Null(keys.ActionOf(new Key("z")));
+        Assert.Equal("BeginningOfCh", keys.ActionOf(new Key("<Home>")));
+    }
+
+    [Fact]
+    public void An_old_config_does_not_scan_html_files()
+    {
+        File.WriteAllText(File_("config.json"), """{ "ScanIgnore": ["txt"] }""");
+        Assert.Equal(["txt", "html", "htm"], Config.Load(_dir).Setting.ScanIgnore);
+        // later the user may remove them
+        File.WriteAllText(File_("config.json"), """{ "ScanIgnore": ["txt"], "Converters": {} }""");
+        Assert.Equal(["txt"], Config.Load(_dir).Setting.ScanIgnore);
+    }
+
+    [Fact]
     public void Keys_pressed_one_after_another()
     {
         var map = new Keymap(Keymap.Library, new() { ["Top"] = "gg", ["Sort"] = "gs" });
@@ -147,6 +171,26 @@ public sealed class ConfigTests : IDisposable
             var map = new Keymap(defaults, new());
             Assert.All(defaults, d => Assert.Equal(d.Default, map.KeysOf(d.Action)));
         }
+    }
+
+    [Fact]
+    public void A_choice_made_in_the_app_changes_only_its_own_value()
+    {
+        var cfg = Config.Load(_dir);
+        // the user edits the file while folio runs
+        File.WriteAllText(File_("config.json"), File.ReadAllText(File_("config.json")).Replace("\"CoverHeight\": 16", "\"CoverHeight\": 9"));
+        cfg.Remember(Config.MainFile, nameof(Settings.LibrarySort), "title");
+        cfg.Remember(Config.MainFile, nameof(Settings.Covers), false);
+        cfg.Remember(Config.ThemeFile, nameof(ThemeConfig.Start), "dark");
+        var theme = File.ReadAllText(File_("theme.json"));
+        cfg = Config.Load(_dir);
+        Assert.Equal(("title", false, 9), (cfg.Setting.LibrarySort, cfg.Setting.Covers, cfg.Setting.CoverHeight));
+        Assert.Equal("dark", cfg.Theme.Start);
+        Assert.Equal(theme, File.ReadAllText(File_("theme.json"))); // the same layout as at the start
+
+        File.WriteAllText(File_("config.json"), "{ \"half");
+        cfg.Remember(Config.MainFile, nameof(Settings.LibrarySort), "added");
+        Assert.Equal("{ \"half", File.ReadAllText(File_("config.json")));
     }
 
     [Fact]

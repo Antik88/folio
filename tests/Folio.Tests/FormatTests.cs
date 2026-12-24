@@ -46,6 +46,58 @@ public sealed class FormatTests : IDisposable
     }
 
     [Fact]
+    public void Local_html_keeps_all_text_but_no_scripts()
+    {
+        var path = Path.Combine(_dir, "page.html");
+        // no </head> on purpose: the end of the head is optional
+        File.WriteAllText(path, """
+            <!doctype html><html><head><title>My Book</title><style>p{}</style><script>var x = "<h2>Not a chapter</h2>";</script>
+            <body><h1>One</h1><p>first</p><h2>Two</h2><p>second</p></body></html>
+            """);
+        using var book = Ebooks.Open(path);
+        Assert.Equal("My Book", book.Meta.Title);
+        Assert.Equal(["One", "Two"], book.Toc.Select(t => t.Label.Trim()));
+        var text = book.LoadChapter(0).PlainText();
+        Assert.Contains("first", text);
+        Assert.Contains("second", text);
+        Assert.DoesNotContain("chapter", text);
+        Assert.DoesNotContain("My Book", text);
+    }
+
+    [Theory]
+    [InlineData("<h1>Head</h1><p>a &amp; b</p>", "a & b", 1)] // HTML
+    [InlineData("a & b", "a & b", 0)] // text
+    public void A_converter_opens_another_file_type(string printed, string expected, int headings)
+    {
+        var path = Path.Combine(_dir, "my book.xyz");
+        File.WriteAllText(path, printed);
+        Assert.False(Ebooks.IsSupported(path));
+        try
+        {
+            Ebooks.Converters = new() { ["xyz"] = OperatingSystem.IsWindows() ? "cmd /c type {file}" : "cat", ["bad"] = "folio-no-such-program" };
+            Assert.True(Ebooks.IsSupported(path));
+            using var book = Ebooks.Open(path);
+            Assert.Contains(expected, book.LoadChapter(0).PlainText());
+            Assert.Equal(headings, book.Toc.Count);
+
+            var bad = Path.ChangeExtension(path, ".bad");
+            File.WriteAllText(bad, "x");
+            Assert.Contains("folio-no-such-program", Assert.Throws<BookException>(() => Ebooks.Open(bad)).Message);
+        }
+        finally { Ebooks.Converters = new(); }
+    }
+
+    [Fact]
+    public void A_value_stays_inside_its_argument()
+    {
+        string? Value(string name) => name == "text" ? "a \"b\" {file} & calc" : null;
+        var psi = Reading.External.Command("dotnet \"two words\" --t={text} {other}", Value);
+        Assert.Equal(["two words", "--t=a \"b\" {file} & calc", "{other}"], psi.ArgumentList);
+        if (OperatingSystem.IsWindows()) // cmd.exe would run "calc"
+            Assert.Throws<InvalidOperationException>(() => Reading.External.Command("cmd /c echo {text}", Value));
+    }
+
+    [Fact]
     public async Task Web_pages_use_the_charset_of_the_response()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

@@ -20,7 +20,8 @@ folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
 ```
 
-Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), PDF, DOCX, DOC, Markdown, TXT, URL.
+Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), PDF, DOCX, DOC, Markdown, HTML, TXT, URL.
+Other types work through a converter, see [Converters](#converters-other-file-types).
 
 * **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and
   running titles. Columns, headings and lists are a guess, so a complex layout or a table can look wrong. The table of
@@ -28,10 +29,13 @@ Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), PDF, DOCX, DOC, Ma
 * **DOCX**: headings, lists, tables (one line per row), bold / italic / underline, footnotes and images.
 * **DOC** (Word 97-2003): the text, the headings and the tables. Save the file as DOCX to get the rest.
 * **Markdown**: also tables, task lists and images from the same folder. Folio does not load images from the web.
+  Obsidian links, embedded images and callouts work too. In a vault, folio hides `%%comments%%` and keeps each line break.
+* **HTML**: the whole page with its images from the same folder. Only a page from the web is reduced to its article.
 * **TXT**: UTF-8, UTF-16, Western European and Cyrillic (Windows-1251, KOI8-R, DOS 866). Lines cut at a fixed width
   become paragraphs again, and lines such as "Chapter 1", "Kapitel 1" or "Глава 1" become headings.
+  Folio also joins sentences that were broken at random places, and keeps tables and code as they are.
 
-A scan of the watched folders skips Markdown and TXT, because most of these files are not books. Open one by its
+A scan of the watched folders skips Markdown, HTML and TXT, because most of these files are not books. Open one by its
 path (`folio notes.md`) and it goes into the library, or change `ScanIgnore` in `config.json`.
 
 PDF uses the PdfPig library and Markdown uses Markdig. Folio parses everything else
@@ -111,7 +115,8 @@ The library and the tracker show the total. If the margin is too narrow, only th
 
 Commands are bound to physical keys, so they also work with a Russian or Belarusian keyboard layout.
 
-Folio saves the position while you read, so a closed window or a crash does not lose it.
+Folio saves the position every 30 seconds (`AutosaveSeconds`), also when you press no key, so a closed window or a crash
+loses at most the last pages.
 A book opens at its `total`. A finished book opens at the last position, so you can read it again.
 
 ## Covers
@@ -120,7 +125,7 @@ The details panel shows the cover with `▀` half blocks in 24-bit color (two pi
 per character), so no graphics protocols are necessary: it works in Windows Terminal,
 conhost, Alacritty, and inside tmux/psmux. Folio extracts covers from the file in the background
 and caches them in `~/.folio/covers`. Books without a cover get a "cloth binding" with the title.
-To turn covers off: `"Covers": false` in `config.json` or `FOLIO_COVERS=0`. For 256 colors instead of
+To turn covers off: `c` in the library or `FOLIO_COVERS=0`. For 256 colors instead of
 truecolor: `"Colors256": true` or `FOLIO_COLORS=256`.
 
 ## Languages
@@ -156,6 +161,9 @@ Each topic has its own file in `~/.folio` (the `FOLIO_HOME` variable changes the
 them, and reads them at the start of the program. If a file has an error, folio names the file
 and stops. It does not overwrite that file.
 
+Folio remembers the view that you choose with a key: the filter, the sort order, the details panel and the covers in
+the library, and the color theme, the two columns and the progress in the reader. It writes only that value into the file.
+
 A `config.json` from an older version is split into the new files automatically. The old file is kept as
 `config.old.json`.
 
@@ -171,12 +179,12 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `HeadingAlign` | Center | `Center` or `Left` |
 | `ImagesInText` | true | images inside the text: sharp in WezTerm, half blocks elsewhere; off shows only `[IMAGE]` |
 | `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
-| `StartWithDoubleSpread` | false | start with two columns |
+| `StartWithDoubleSpread` | false | two columns (`D`) |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
 | `SeamlessBetweenChapters` | true | scroll through the whole book as one text; false stops at the end of each chapter |
 | `PageOverlap` | 0 | lines of the old page that stay visible after a page turn |
-| `ShowProgressIndicator` | true | total and current progress in the reader |
-| `AutosaveSeconds` | 30 | how often the position is saved while you read |
+| `ShowProgressIndicator` | true | total and current progress in the reader (`s`) |
+| `AutosaveSeconds` | 30 | how often the position is saved while a book is open |
 | `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
 | `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
 
@@ -191,14 +199,31 @@ For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIn
 | `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
 | `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
 | `RescanOnStart` | true | look for new books in the watched folders |
-| `ScanIgnore` | txt, md, markdown | file types that a scan of the folders skips |
+| `ScanIgnore` | txt, md, markdown, html, htm | file types that a scan of the folders skips |
+| `Converters` | | commands that open other file types |
 | `Colors256` | false | 256 colors instead of truecolor |
+
+#### Converters: other file types
+
+A converter is a program that prints a file as HTML or as text. Folio reads what it prints:
+
+```json
+"Converters": {
+  "odt": "pandoc -t html {file}",
+  "rtf": "pandoc -t html {file}",
+  "djvu": "djvutxt {file}"
+}
+```
+
+You install the programs yourself. Folio runs the converter each time you open the book, and stops it after 5 minutes.
+The library shows the file name until you open the book. A converter for a type that folio knows, such as `pdf`, replaces
+folio's own reader for it. The rules for a command line are the same as in [Commands](#commands-your-own-programs).
 
 ### `theme.json`: colors
 
 A color is `"default"` (from the terminal), a number from 0 to 255 (xterm palette) or `"#rrggbb"`.
 `Reader` is a list of themes, and `c` cycles through them. You can change them and add new ones.
-`Start` is the name of the theme to start with. `Library` has the colors of the library.
+`Start` is the name of the current theme. `Library` has the colors of the library.
 
 | Reader color | |
 | --- | --- |
@@ -243,6 +268,7 @@ The file lists every action of folio with all its keys. To add a key, write it a
 | `Library` | the list of books |
 | `Windows` | delete in the bookmarks, and yes / no in questions |
 | `Prompt` | the line where you type a search or a name |
+| `Commands` | your own programs in an open book, see below |
 
 * A key is a character (`j`), a name (`<Space>`, `<Enter>`, `<Esc>`, `<Tab>`, `<S-Tab>`, `<BS>`, `<Del>`, `<Ins>`, `<Up>`,
   `<Down>`, `<Left>`, `<Right>`, `<PgUp>`, `<PgDn>`, `<Home>`, `<End>`, `<F1>` to `<F12>`) or Ctrl with a letter (`<C-d>`).
@@ -253,6 +279,37 @@ The file lists every action of folio with all its keys. To add a key, write it a
 * If a key name is wrong, folio names it and stops.
 
 A file from an older version gets the missing actions and keys at the next start. Your own keys stay.
+
+#### Commands: your own programs
+
+`Commands` runs a program from an open book. Here the key comes first:
+
+```json
+"Commands": {
+  "gt": "trans -b {word}",
+  "<F5>": "!nvim {file}",
+  "<F6>": "notepad {file} &"
+}
+```
+
+| Command line | |
+| --- | --- |
+| `program` | folio waits and shows what the program prints. `q` stops it |
+| `!program` | the program gets the terminal until it ends |
+| `program &` | the program starts, and folio does not wait for it |
+
+| Value | |
+| --- | --- |
+| `{word}` | folio asks you for it |
+| `{text}` | the text on the screen |
+| `{file}` `{title}` `{author}` | the book |
+| `{chapter}` `{percent}` | where you are |
+
+* A key of a command wins over all other actions of that key. The help (`?`) lists your commands.
+* Put an argument with spaces in quotes: in JSON, `\"two words\"`.
+* Folio does not use a shell, so `|` and `>` do not work. Write a script for that, and give it the values as arguments.
+* Do not put a value into code, such as `sh -c "echo {text}"` or `pwsh -Command`. The shell would run the text of a book.
+* A `.cmd` or `.bat` program does not start if a value contains `"`, `%`, `&`, `|`, `<`, `>`, `^` or a line break.
 
 ### `tracker.json`: goals and time tracking
 
@@ -282,8 +339,8 @@ src/Folio/
   Program.cs            CLI and the library ↔ reader loop
   Tui/                  terminal (VT, alt screen, input), screen buffer with frame diff, input line
   Text/                 HTML tokenizer, document model, line wrapping, character width
-  Formats/              EPUB, FB2, URL, MOBI/AZW/AZW3 (Formats/Mobi)
-  Reading/              reader, windows (contents, bookmarks, help), dictionary / images / TTS
+  Formats/              the table of formats (Ebook.cs), EPUB, FB2, PDF, URL, MOBI/AZW/AZW3 (Formats/Mobi), and the rest in TextBook.cs
+  Reading/              reader, windows (contents, bookmarks, help), other programs (commands, converters, dictionary, images, TTS)
   Browser/              library, covers, tracker window
   Data/                 SQLite storage, config files, tracker, import from epy
 ```

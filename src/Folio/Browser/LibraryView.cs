@@ -104,6 +104,7 @@ public sealed class LibraryView
     readonly Terminal _term;
     readonly Screen _scr;
     readonly Lib _lib;
+    readonly Config _cfg;
     readonly Settings _set;
     readonly LibraryTheme _theme;
     readonly TrackerConfig _goals;
@@ -137,6 +138,7 @@ public sealed class LibraryView
         _term = term;
         _scr = scr;
         _lib = lib;
+        _cfg = cfg;
         var set = _set = cfg.Setting;
         _theme = cfg.Theme.Library;
         _goals = cfg.Tracker;
@@ -148,18 +150,32 @@ public sealed class LibraryView
         _reverse = set.LibraryReverseSort;
         _showInfo = set.ShowDetails;
         var env = Environment.GetEnvironmentVariable("FOLIO_COVERS");
-        bool coversOff = !set.Covers || env is "0" or "off" or "no" or "false";
-        if (coversOff) _coversWhy = "Covers are off (Covers in config.json, or FOLIO_COVERS=0)";
+        bool coversOff = env is "0" or "off" or "no" or "false";
+        if (coversOff) _coversWhy = "Covers are off (FOLIO_COVERS=0)";
         else
         {
             try { _store = new CoverStore(AppPaths.Covers); }
             catch (IOException e) { _coversWhy = "Cover cache unavailable: " + e.Message; }
         }
-        _showCovers = _store != null;
+        _showCovers = _store != null && set.Covers;
         Reload(selectKey);
     }
 
     Book? Current => _cursor >= 0 && _cursor < _view.Count ? _view[_cursor] : null;
+
+    void Remember(string setting, System.Text.Json.Nodes.JsonNode value) => _cfg.Remember(Config.MainFile, setting, value);
+
+    void SetFilter(string filter)
+    {
+        Remember(nameof(Settings.LibraryFilter), _filter = filter);
+        RebuildView();
+    }
+
+    void SetSort(string sort)
+    {
+        Remember(nameof(Settings.LibrarySort), _sort = sort);
+        RebuildView();
+    }
 
     // ------------------------------------------------------------------ data
     public void Reload(string? selectKey = null)
@@ -587,12 +603,10 @@ public sealed class LibraryView
                 Rescan();
                 break;
             case "sort" when Sorts.Contains(arg):
-                _sort = arg;
-                RebuildView();
+                SetSort(arg);
                 break;
             case "filter" when Filters.Contains(arg):
-                _filter = arg;
-                RebuildView();
+                SetFilter(arg);
                 break;
             case "help" or "h":
                 Popup("Help", HelpLines());
@@ -716,33 +730,30 @@ public sealed class LibraryView
                     if (hadMessage || _query != null) _query = null;
                     break;
                 case "Filter":
-                    _filter = Filters[(Array.IndexOf(Filters, _filter) + 1) % Filters.Length];
                     _top = 0;
-                    RebuildView();
+                    SetFilter(Filters[(Array.IndexOf(Filters, _filter) + 1) % Filters.Length]);
                     break;
                 case "PrevFilter":
-                    _filter = Filters[(Array.IndexOf(Filters, _filter) + Filters.Length - 1) % Filters.Length];
                     _top = 0;
-                    RebuildView();
+                    SetFilter(Filters[(Array.IndexOf(Filters, _filter) + Filters.Length - 1) % Filters.Length]);
                     break;
                 case "Sort":
-                    _sort = Sorts[(Array.IndexOf(Sorts, _sort) + 1) % Sorts.Length];
-                    RebuildView();
+                    SetSort(Sorts[(Array.IndexOf(Sorts, _sort) + 1) % Sorts.Length]);
                     Message = $"Sort: {_sort}";
                     break;
                 case "ReverseSort":
-                    _reverse = !_reverse;
+                    Remember(nameof(Settings.LibraryReverseSort), _reverse = !_reverse);
                     RebuildView();
                     break;
                 case "Details":
                     if (_scr.Cols < 90) _infoFull = !_infoFull;
-                    else _showInfo = !_showInfo;
+                    else Remember(nameof(Settings.ShowDetails), _showInfo = !_showInfo);
                     break;
                 case "Covers":
                     if (_store == null) Message = _coversWhy.Length > 0 ? _coversWhy : "Covers are unavailable";
                     else
                     {
-                        _showCovers = !_showCovers;
+                        Remember(nameof(Settings.Covers), _showCovers = !_showCovers);
                         Message = _showCovers ? "Covers on" : "Covers off";
                     }
                     break;

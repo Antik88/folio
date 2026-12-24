@@ -1,11 +1,12 @@
 using System.Diagnostics;
-using System.Text;
+using System.Text.RegularExpressions;
 using Folio.Data;
+using Folio.Formats;
 
 namespace Folio.Reading;
 
-/// <summary>Image viewer, dictionary and text-to-speech programs.</summary>
-public static class External
+/// <summary>Programs outside folio: the user's commands and converters, image viewer, dictionary and text-to-speech.</summary>
+public static partial class External
 {
     static readonly string[] ViewerPresets = ["feh", "imv", "gio", "gnome-open", "gvfs-open", "xdg-open", "kde-open", "firefox"];
     static readonly string[] DictPresets = ["wkdict", "sdcv", "dict"];
@@ -15,7 +16,7 @@ public static class External
         if (string.IsNullOrWhiteSpace(cmd)) return null;
         if (Path.IsPathRooted(cmd)) return File.Exists(cmd) ? cmd : null;
         var exts = OperatingSystem.IsWindows()
-            ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT").Split(';').Prepend("")
+            ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT").Split(';').Append("") // "code" next to "code.cmd" is a script for Linux
             : [""];
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
@@ -28,6 +29,80 @@ public static class External
         }
         return null;
     }
+
+    /// <summary>
+    /// A command line from the settings, with each {name} replaced by its value. There is no shell, and a value stays inside
+    /// its argument, so text from a book cannot become a command.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The program is not there, or a value is not safe for it.</exception>
+    public static ProcessStartInfo Command(string line, Func<string, string?> value)
+    {
+        var parts = Argument().Matches(line).Select(m => m.Value.Replace("\"", "")).ToList();
+        if (parts.Count == 0) throw new InvalidOperationException("The command is empty");
+        var exe = Which(parts[0]) ?? throw new InvalidOperationException($"Program not found: {parts[0]}");
+        // cmd.exe reads its arguments again as a command line, whatever quotes they have
+        bool batch = OperatingSystem.IsWindows() && (Path.GetExtension(exe).ToLowerInvariant() is ".cmd" or ".bat"
+            || Path.GetFileName(exe).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase));
+        var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
+        foreach (var part in parts.Skip(1))
+            psi.ArgumentList.Add(Placeholder().Replace(part, m =>
+            {
+                var v = value(m.Groups[1].Value);
+                if (batch && v != null && v.AsSpan().IndexOfAny("\"%&|<>^\r\n") >= 0)
+                    throw new InvalidOperationException($"{Path.GetFileName(exe)} is a batch program, and {m.Value} has a character that is not safe for it");
+                return v ?? m.Value;
+            }));
+        return psi;
+    }
+
+    [GeneratedRegex("""(?:"[^"]*"|[^\s"])+""")]
+    private static partial Regex Argument();
+    [GeneratedRegex(@"\{(\w+)\}")]
+    private static partial Regex Placeholder();
+
+    static Process StartHidden(ProcessStartInfo psi)
+    {
+        psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        psi.CreateNoWindow = true;
+        var p = Process.Start(psi)!;
+        p.StandardInput.Close();
+        return p;
+    }
+
+    /// <summary>Run a program to its end, or until <paramref name="stop"/>.</summary>
+    public static (bool Ok, byte[] Output, string Error) Run(ProcessStartInfo psi, CancellationToken stop)
+    {
+        using var p = StartHidden(psi);
+        using var output = new MemoryStream();
+        var copy = p.StandardOutput.BaseStream.CopyToAsync(output, CancellationToken.None);
+        var error = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        try
+        {
+            Task.WaitAll([copy, error, p.WaitForExitAsync(stop)], stop);
+        }
+        catch (Exception) when (stop.IsCancellationRequested)
+        {
+            try { p.Kill(entireProcessTree: true); } catch (Exception) { }
+            return (false, [], "The program was stopped");
+        }
+        return p.ExitCode == 0 ? (true, output.ToArray(), error.Result)
+            : (false, output.ToArray(), error.Result.Trim() is { Length: > 0 } text ? Plain(text) : $"Exit code {p.ExitCode}");
+    }
+
+    /// <summary>Start a program and do not wait for it. Its output must not appear on the screen of folio.</summary>
+    public static void Start(ProcessStartInfo psi)
+    {
+        var p = StartHidden(psi);
+        p.BeginOutputReadLine(); // a full pipe would stop the program
+        p.BeginErrorReadLine();
+    }
+
+    /// <summary>The output of a program as text, without the codes that control a terminal.</summary>
+    public static string Decode(byte[] output) => Plain(TextBook.DecodeText(output));
+    static string Plain(string text) => Control().Replace(text.Replace("\t", "    "), "");
+
+    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|[\x00-\x09\x0b-\x1f\x7f-\x9f]")]
+    private static partial Regex Control();
 
     static string FirstWord(string s) => s.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
 
@@ -84,25 +159,10 @@ public static class External
     /// <summary>Runs the dictionary; (ok, text).</summary>
     public static (bool Ok, string Text) Define(string client, string word)
     {
-        var parts = client.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var psi = new ProcessStartInfo(parts[0])
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var a in parts.Skip(1)) psi.ArgumentList.Add(a);
-        psi.ArgumentList.Add(word);
         try
         {
-            using var p = Process.Start(psi)!;
-            var outTask = p.StandardOutput.ReadToEndAsync();
-            var err = p.StandardError.ReadToEnd();
-            p.WaitForExit();
-            var output = outTask.Result;
-            return err.Length == 0 ? (true, output) : (false, err);
+            var run = Run(Command(client + " {word}", _ => word), CancellationToken.None);
+            return run.Ok ? (true, Decode(run.Output)) : (false, run.Error);
         }
         catch (Exception e)
         {

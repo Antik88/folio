@@ -28,6 +28,9 @@ public sealed class Terminal : IDisposable
     uint _savedOutMode, _savedInMode;
     readonly bool _windows = OperatingSystem.IsWindows();
 
+    /// <summary>Runs again and again while <see cref="ReadKey"/> waits, whichever window waits for the key.</summary>
+    public Action? Idle { get; set; }
+
     public Terminal()
     {
         _out = Console.OpenStandardOutput();
@@ -115,6 +118,7 @@ public sealed class Terminal : IDisposable
             }
             if (wake != null && wake()) return Key.Wake;
             if (timeoutMs >= 0 && sw.ElapsedMilliseconds >= timeoutMs) return Key.None;
+            Idle?.Invoke();
             // poll fast right after activity, then relax
             Thread.Sleep(idle++ < 50 ? 8 : 25);
         }
@@ -200,11 +204,17 @@ public sealed class Terminal : IDisposable
         if (_savedInMode != 0) SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), _savedInMode);
     }
 
-    /// <summary>Hand the terminal to another program (image viewer, dictionary) and take it back.</summary>
+    /// <summary>Hand the terminal to another program and take it back.</summary>
     public void Suspend(Action run)
     {
+        ConsoleCancelEventHandler stay = (_, e) => e.Cancel = true; // Ctrl-C is for the other program
         Leave();
+        Console.CancelKeyPress += stay;
         try { run(); }
-        finally { Enter(); }
+        finally
+        {
+            Console.CancelKeyPress -= stay;
+            Enter();
+        }
     }
 }

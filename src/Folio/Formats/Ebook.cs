@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Folio.Reading;
 using Folio.Text;
 
 namespace Folio.Formats;
@@ -25,21 +26,33 @@ public interface IEbook : IDisposable
 
 public static partial class Ebooks
 {
-    public static readonly string[] Extensions = [".epub", ".epub3", ".fb2", ".fb2.zip", ".mobi", ".azw", ".azw3",
-        ".pdf", ".docx", ".doc", ".md", ".markdown", ".txt"];
+    /// <summary>One kind of file. Meta and Cover read only what the library needs; without them it shows the file name.</summary>
+    sealed record Format(string[] Extensions, Func<string, IEbook> Open, Func<string, BookMeta?>? Meta = null, Func<string, byte[]?>? Cover = null);
 
-    public static string SupportedList => string.Join(", ", Extensions.Select(e => e[1..]));
+    static readonly Format[] Formats =
+    [
+        new([".epub", ".epub3"], p => new EpubBook(p), EpubBook.ReadMeta, EpubBook.ReadCover),
+        new([".fb2", ".fb2.zip"], p => new Fb2Book(p), Fb2Book.ReadMeta, Fb2Book.ReadCover),
+        new([".mobi", ".azw", ".azw3"], p => new MobiBook(p), p => Mobi.MobiDocument.Load(p).Meta, p => Mobi.MobiDocument.Load(p).Cover),
+        new([".pdf"], p => new PdfBook(p), PdfBook.ReadMeta),
+        new([".docx", ".doc", ".md", ".markdown", ".html", ".htm"], p => new TextBook(p), p => new TextBook(p).Meta),
+        new([".txt"], p => new TextBook(p)),
+    ];
+
+    /// <summary>File type → a command that prints the file as HTML or text (config.json). It wins over folio's own reader.</summary>
+    public static Dictionary<string, string> Converters { get; set; } = new();
+
+    static bool HasExt(string path, string ext) => path.EndsWith("." + ext.TrimStart('.'), StringComparison.OrdinalIgnoreCase);
+    static Format? Find(string path) => Formats.FirstOrDefault(f => f.Extensions.Any(e => HasExt(path, e)));
+    static string? ConverterOf(string path) => Converters.FirstOrDefault(c => HasExt(path, c.Key) && !string.IsNullOrWhiteSpace(c.Value)).Value;
+
+    public static string SupportedList =>
+        string.Join(", ", Formats.SelectMany(f => f.Extensions).Concat(Converters.Keys).Select(e => e.TrimStart('.')).Distinct());
 
     public static bool IsUrl(string s) =>
         Uri.TryCreate(s, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps);
 
-    public static bool IsSupported(string path)
-    {
-        var low = path.ToLowerInvariant();
-        foreach (var e in Extensions)
-            if (low.EndsWith(e, StringComparison.Ordinal)) return true;
-        return false;
-    }
+    public static bool IsSupported(string path) => Find(path) != null || ConverterOf(path) != null;
 
     public static string FormatOf(string path)
     {
@@ -55,12 +68,8 @@ public static partial class Ebooks
         try
         {
             if (IsUrl(path)) return UrlBook.Open(path);
-            var low = path.ToLowerInvariant();
-            if (low.EndsWith(".epub") || low.EndsWith(".epub3")) return new EpubBook(path);
-            if (low.EndsWith(".fb2") || low.EndsWith(".fb2.zip")) return new Fb2Book(path);
-            if (low.EndsWith(".mobi") || low.EndsWith(".azw") || low.EndsWith(".azw3")) return new MobiBook(path);
-            if (low.EndsWith(".pdf")) return new PdfBook(path);
-            if (IsSupported(low)) return new TextBook(path);
+            if (ConverterOf(path) is { } command) return new TextBook(path, Convert(path, command));
+            if (Find(path) is { } format) return format.Open(path);
         }
         catch (BookException) { throw; }
         catch (Exception e) when (e is IOException or InvalidDataException or XmlException or UnauthorizedAccessException
@@ -72,19 +81,30 @@ public static partial class Ebooks
         throw new BookException($"Format not supported (supported: {SupportedList}, URL)");
     }
 
+    /// <summary>What the user's converter prints for a file.</summary>
+    static byte[] Convert(string path, string command)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        if (!File.Exists(full)) throw new BookException("File not found: " + full);
+        if (!command.Contains("{file}")) command += " {file}";
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5)); // a program that hangs must not block folio
+        string error;
+        try
+        {
+            var run = External.Run(External.Command(command, name => name == "file" ? full : null), limit.Token);
+            if (run.Ok && run.Output.Length > 0) return run.Output;
+            error = run.Ok ? "it printed nothing" : run.Error;
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { error = e.Message; }
+        throw new BookException($"The converter for this file failed: {error}");
+    }
+
     /// <summary>(title, author) without parsing the whole book; (null, null) when unreadable.</summary>
     public static (string? Title, string? Author) ReadMetadata(string path)
     {
         try
         {
-            var low = path.ToLowerInvariant();
-            BookMeta? meta = null;
-            if (low.EndsWith(".epub") || low.EndsWith(".epub3")) meta = EpubBook.ReadMeta(path);
-            else if (low.EndsWith(".fb2") || low.EndsWith(".fb2.zip")) meta = Fb2Book.ReadMeta(path);
-            else if (low.EndsWith(".mobi") || low.EndsWith(".azw") || low.EndsWith(".azw3")) meta = Mobi.MobiDocument.Load(path).Meta;
-            else if (low.EndsWith(".pdf")) meta = PdfBook.ReadMeta(path);
-            else if (IsSupported(low) && !low.EndsWith(".txt")) meta = new TextBook(path).Meta;
-            if (meta == null) return (null, null);
+            if (Find(path)?.Meta?.Invoke(path) is not { } meta) return (null, null);
             return (Clean(meta.Title), Clean(meta.Creator));
         }
         catch (Exception)
@@ -98,15 +118,12 @@ public static partial class Ebooks
     {
         try
         {
-            var low = path.ToLowerInvariant();
-            if (low.EndsWith(".epub") || low.EndsWith(".epub3")) return EpubBook.ReadCover(path);
-            if (low.EndsWith(".fb2") || low.EndsWith(".fb2.zip")) return Fb2Book.ReadCover(path);
-            if (low.EndsWith(".mobi") || low.EndsWith(".azw") || low.EndsWith(".azw3")) return Mobi.MobiDocument.Load(path).Cover;
+            return Find(path)?.Cover?.Invoke(path);
         }
         catch (Exception)
         {
+            return null;
         }
-        return null;
     }
 
     static string? Clean(string? s)

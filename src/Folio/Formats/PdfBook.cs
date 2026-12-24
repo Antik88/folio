@@ -101,7 +101,16 @@ public sealed partial class PdfBook : HtmlEbook
         public bool Mono;
         /// <summary>A row of a table: parts with wide gaps between them.</summary>
         public bool Row;
+        public double Baseline;
+        public List<Cell> Cells = [];
         public double Middle => (Top + Bottom) / 2;
+    }
+
+    sealed class Cell(Word first)
+    {
+        public readonly StringBuilder Text = new(first.Text);
+        public readonly double Left = first.BoundingBox.Left;
+        public double Right = first.BoundingBox.Right;
     }
 
     sealed record PageText(int Number, List<Line> Lines, List<(string src, double bottom)> Images, bool Failed);
@@ -113,7 +122,7 @@ public sealed partial class PdfBook : HtmlEbook
             try
             {
                 var page = _pdf.GetPage(number);
-                var words = NearestNeighbourWordExtractor.Instance.GetWords(page.Letters).Where(w => !string.IsNullOrWhiteSpace(w.Text)).ToList();
+                var words = NearestNeighbourWordExtractor.Instance.GetWords(page.Letters).SelectMany(AtNarrowSpaces).Where(w => !string.IsNullOrWhiteSpace(w.Text)).ToList();
                 var lines = Columns(words).SelectMany(LinesOf).ToList();
                 // not the small ones: icons, lines and bullets
                 var images = page.GetImages().Select((im, i) => (im, src: $"pdf-{number}-{i}"))
@@ -123,6 +132,29 @@ public sealed partial class PdfBook : HtmlEbook
             }
             catch (Exception) { return new PageText(number, [], [], true); } // one bad page must not hide the others
         }
+    }
+
+    /// <summary>
+    /// Tightly set lines have spaces that the word extractor takes for the gaps between letters. A gap is a space if it is
+    /// clearly wider than the usual gap in the same word, so that l e t t e r s with equal gaps stay together.
+    /// </summary>
+    static IEnumerable<Word> AtNarrowSpaces(Word word)
+    {
+        var letters = word.Letters;
+        if (letters.Count < 4 || word.TextOrientation != TextOrientation.Horizontal) return [word];
+        var gaps = letters.Zip(letters.Skip(1), (a, b) => b.StartBaseLine.X - a.EndBaseLine.X).ToList();
+        double space = gaps.Order().ElementAt(gaps.Count / 2) + SizeOf(word) * 0.1;
+        // many wide gaps or letters on top of each other: the positions say nothing
+        if (gaps.Count(g => g > space) is var n && (n == 0 || n > gaps.Count / 2) || gaps.Min() < -SizeOf(word)) return [word];
+        var words = new List<Word>();
+        int from = 0;
+        for (int i = 1; i <= letters.Count; i++)
+            if (i == letters.Count || gaps[i - 1] > space)
+            {
+                words.Add(new Word(letters.Skip(from).Take(i - from).ToList()));
+                from = i;
+            }
+        return words;
     }
 
     static double Middle(Word w) => (w.BoundingBox.Top + w.BoundingBox.Bottom) / 2;
@@ -161,11 +193,11 @@ public sealed partial class PdfBook : HtmlEbook
     static List<Line> LinesOf(List<Word> words)
     {
         var rows = new List<List<Word>>();
-        double middle = 0;
-        foreach (var w in words.OrderByDescending(Middle))
+        double baseline = 0;
+        foreach (var w in words.OrderByDescending(Baseline))
         {
             // a small raised number belongs to its line
-            if (rows.Count == 0 || middle - Middle(w) > Math.Max(2, SizeOf(w) * 0.45)) { rows.Add([]); middle = Middle(w); }
+            if (rows.Count == 0 || baseline - Baseline(w) > Math.Max(2, SizeOf(w) * 0.45)) { rows.Add([]); baseline = Baseline(w); }
             rows[^1].Add(w);
         }
         var lines = new List<Line>();
@@ -174,28 +206,74 @@ public sealed partial class PdfBook : HtmlEbook
             row.Sort((a, b) => a.BoundingBox.Left.CompareTo(b.BoundingBox.Left));
             var letters = row.SelectMany(w => w.Letters).ToList();
             double size = letters.GroupBy(l => l.PointSize).MaxBy(g => g.Count())!.Key;
-            var text = new StringBuilder(row[0].Text);
-            bool table = false;
+            var cells = new List<Cell> { new(row[0]) };
             for (int i = 1; i < row.Count; i++)
             {
                 // "1.     Title" has a wide gap too
-                bool wide = row[i].BoundingBox.Left - row[i - 1].BoundingBox.Right > size * 2.5 && !Number().IsMatch(text.ToString());
-                table |= wide;
-                text.Append(wide ? " | " : " ").Append(row[i].Text);
+                bool wide = row[i].BoundingBox.Left - row[i - 1].BoundingBox.Right > size * 2.5 && !(cells.Count == 1 && Number().IsMatch(cells[0].Text.ToString()));
+                if (wide) cells.Add(new Cell(row[i]));
+                else
+                {
+                    cells[^1].Text.Append(' ').Append(row[i].Text);
+                    cells[^1].Right = Math.Max(cells[^1].Right, row[i].BoundingBox.Right);
+                }
             }
             lines.Add(new Line
             {
-                Text = Spaces().Replace(text.ToString(), " ").Trim(), Size = size, Row = table,
+                Text = TextOf(cells), Size = size, Row = cells.Count > 1, Cells = cells, Baseline = Baseline(row[0]),
                 Left = row[0].BoundingBox.Left, Right = row.Max(w => w.BoundingBox.Right),
                 Bottom = row.Min(w => w.BoundingBox.Bottom), Top = row.Max(w => w.BoundingBox.Top),
                 Mono = row.All(w => Mono().IsMatch(w.FontName ?? "")),
             });
         }
+        JoinCells(lines);
         double right = lines.Count > 0 ? lines.Max(l => l.Right) : 0;
         foreach (var l in lines) l.ColumnRight = right;
         return lines;
     }
 
+    static string TextOf(List<Cell> cells) => Spaces().Replace(string.Join(" | ", cells.Select(c => c.Text)), " ").Trim();
+
+    /// <summary>
+    /// The second line of a cell goes into the row above. It is one only if it leaves two or more cells empty, fits into the
+    /// columns, and is closer to its row than the next row is. In a table with equal distances nobody can tell, so it stays a row.
+    /// </summary>
+    static void JoinCells(List<Line> lines)
+    {
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var row = lines[i];
+            if (row.Cells.Count < 3) continue;
+            int end = i + 1;
+            double down = 0;
+            for (; end < lines.Count && Fits(row, lines[end]); end++)
+            {
+                double d = lines[end - 1].Baseline - lines[end].Baseline;
+                if (d > row.Size * 1.6 || down > 0 && d > down * 1.2) break;
+                down = Math.Max(down, d);
+            }
+            if (end == i + 1) continue;
+            double apart = end < lines.Count ? lines[end - 1].Baseline - lines[end].Baseline : i > 0 ? lines[i - 1].Baseline - row.Baseline : 0;
+            if (apart < down * 1.2) continue;
+            // a text with wide gaps looks like a row too, but only a table has a neighbour with the same columns
+            bool Same(int at) => at >= 0 && at < lines.Count && lines[at].Cells.Count(c => Column(row, c) >= 0) >= 3;
+            if (!Same(i - 1) && !Same(end)) continue;
+            foreach (var line in lines.GetRange(i + 1, end - i - 1))
+            {
+                foreach (var cell in line.Cells) Add(row.Cells[Column(row, cell)].Text, cell.Text.ToString());
+                row.Bottom = line.Bottom;
+            }
+            row.Text = TextOf(row.Cells);
+            lines.RemoveRange(i + 1, end - i - 1);
+        }
+    }
+
+    static int Column(Line row, Cell cell) => row.Cells.FindIndex(c => Math.Abs(c.Left - cell.Left) < row.Size * 0.5);
+
+    static bool Fits(Line row, Line line) => line.Cells.Count <= row.Cells.Count - 2 && Math.Abs(line.Size - row.Size) < 1
+        && line.Cells.All(c => Column(row, c) is >= 0 and var i && (i + 1 == row.Cells.Count || c.Right < row.Cells[i + 1].Left));
+
+    static double Baseline(Word w) => w.Letters[0].StartBaseLine.Y;
     static double SizeOf(Word w) => w.Letters[0].PointSize;
 
     [GeneratedRegex("mono|courier|consol|menlo|typewriter|cmtt|inconsolata", RegexOptions.IgnoreCase)]
@@ -315,12 +393,17 @@ public sealed partial class PdfBook : HtmlEbook
         }
         else
         {
-            // a word that was split at the end of the line becomes one again
-            bool split = text.Length > 1 && text[^1] is '-' or '\u00AD' && char.IsLetter(text[^2]) && char.IsLower(line.Text[0]);
-            if (split) text.Length--;
-            else text.Append(' ');
-            text.Append(line.Text);
+            Add(text, line.Text);
         }
         open.Last = line;
+    }
+
+    static void Add(StringBuilder text, string line)
+    {
+        // a word that was split at the end of the line becomes one again
+        bool split = text.Length > 1 && text[^1] is '-' or '\u00AD' && char.IsLetter(text[^2]) && char.IsLower(line[0]);
+        if (split) text.Length--;
+        else text.Append(' ');
+        text.Append(line);
     }
 }

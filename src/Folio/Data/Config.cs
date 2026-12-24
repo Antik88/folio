@@ -103,6 +103,8 @@ public sealed class Settings
     public bool RescanOnStart { get; set; } = true;
     /// <summary>File types to skip in the watched folders; these files still open by their path.</summary>
     public List<string> ScanIgnore { get; set; } = ["txt", "md", "markdown"];
+    /// <summary>File type → a command that prints the file as HTML or text: "odt": "pandoc -t html {file}".</summary>
+    public Dictionary<string, string>? Converters { get; set; } // null = a file from before HTML could be opened
     /// <summary>Book covers in the details panel.</summary>
     public bool Covers { get; set; } = true;
     public int CoverHeight { get; set; } = 16;
@@ -245,6 +247,8 @@ public sealed class KeysConfig
     public Dictionary<string, string> Library { get; set; } = new();
     public Dictionary<string, string> Windows { get; set; } = new();
     public Dictionary<string, string> Prompt { get; set; } = new();
+    /// <summary>The user's own commands in the reader: keys → command line.</summary>
+    public Dictionary<string, string> Commands { get; set; } = new();
 
     /// <summary>List every action, so that the file shows what can be changed.</summary>
     internal void Complete()
@@ -253,6 +257,8 @@ public sealed class KeysConfig
         Library ??= new();
         Windows ??= new();
         Prompt ??= new();
+        Commands ??= new();
+        Keymap.Complete("Commands", Commands.Keys.ToDictionary(k => k), [.. Commands.Keys.Select(k => (k, ""))]);
         // files from before ResetTotal have the old default keys, which now reset the progress
         Reader.Remove("Library"); // same as Quit
         if (!Library.ContainsKey("ResetTotal") && Library.GetValueOrDefault("Rescan") == "r") Library.Remove("Rescan");
@@ -271,7 +277,9 @@ public sealed class KeysConfig
 /// </summary>
 public sealed class Config
 {
-    public static readonly string[] Files = ["config.json", "reader.json", "theme.json", "keys.json", "tracker.json"];
+    public const string MainFile = "config.json", ReaderFile = "reader.json", ThemeFile = "theme.json";
+    public static readonly string[] Files = [MainFile, ReaderFile, ThemeFile, "keys.json", "tracker.json"];
+    string _root = "";
 
     public Settings Setting { get; private set; } = new();
     public ReaderSettings Reader { get; private set; } = new();
@@ -279,7 +287,17 @@ public sealed class Config
     public KeysConfig KeyBindings { get; private set; } = new();
     public TrackerConfig Tracker { get; private set; } = new();
 
-    public Keymap ReaderKeys => new(Keymap.Reader, KeyBindings.Reader);
+    /// <summary>The commands come first, so their keys win over all others.</summary>
+    public Keymap ReaderKeys
+    {
+        get
+        {
+            var commands = KeyBindings.Commands.Where(c => !string.IsNullOrWhiteSpace(c.Value)).Select(c => c.Key).ToList();
+            var user = new Dictionary<string, string>(KeyBindings.Reader);
+            foreach (var keys in commands) user[Keymap.Command + keys] = keys;
+            return new([.. commands.Select(keys => (Keymap.Command + keys, "")), .. Keymap.Reader], user);
+        }
+    }
     public Keymap LibraryKeys => new(Keymap.Library, KeyBindings.Library);
     public Keymap WindowKeys => new(Keymap.Windows, KeyBindings.Windows);
     public Keymap PromptKeys => new(Keymap.Prompt, KeyBindings.Prompt);
@@ -297,7 +315,7 @@ public sealed class Config
     {
         root ??= AppPaths.Root;
         string main = Path.Combine(root, Files[0]), reader = Path.Combine(root, Files[1]);
-        var cfg = new Config();
+        var cfg = new Config { _root = root };
         bool old = false;
         if (!File.Exists(main)) cfg.TakeEpy();
         else if (Parse(main, t => JsonNode.Parse(t) as JsonObject) is { } o)
@@ -314,7 +332,12 @@ public sealed class Config
         }
 
         cfg.Reader = Sync(reader, cfg.Reader); // before config.json, which drops the settings that moved here
-        cfg.Setting = Sync(main, cfg.Setting, read: !old);
+        cfg.Setting = Sync(main, cfg.Setting, read: !old, fix: s =>
+        {
+            if (s.Converters != null) return;
+            s.Converters = new();
+            s.ScanIgnore = [.. (s.ScanIgnore ?? []).Union(["html", "htm"])]; // saved web pages must not fill the library
+        });
         cfg.Theme = Sync(Path.Combine(root, Files[2]), cfg.Theme, fix: t =>
         {
             t.Library ??= new();
@@ -330,6 +353,22 @@ public sealed class Config
         cfg.Tracker = Sync(Path.Combine(root, Files[4]), cfg.Tracker);
         return cfg;
     }
+
+    /// <summary>
+    /// Write one choice that the user made in the app. Only this value changes:
+    /// the user may have edited the file since the start. A file with an error stays as it is.
+    /// </summary>
+    public void Remember(string file, string name, JsonNode value) => TryIo(() =>
+    {
+        var path = Path.Combine(_root, file);
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(path), new JsonNodeOptions { PropertyNameCaseInsensitive = true }) is not JsonObject o) return;
+            o[name] = value;
+            File.WriteAllText(path, o.ToJsonString(Json));
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException) { }
+    });
 
     /// <summary>Read a file over the defaults, then write it back if settings are missing in it.</summary>
     static T Sync<T>(string path, T value, bool read = true, Action<T>? fix = null) where T : class

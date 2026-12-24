@@ -37,6 +37,12 @@ public static partial class WebArticle
         return (html, title, author);
     }
 
+    public static BookMeta ReadMeta(string html)
+    {
+        var page = BuildTree(html);
+        return new BookMeta(Title: FindTitle(page), Creator: FindAuthor(page, html));
+    }
+
     // ------------------------------------------------------------------ tree
     static readonly HashSet<string> Void = ["area", "base", "br", "col", "embed", "hr", "img", "image", "input", "link", "meta", "param", "source", "track", "wbr"];
 

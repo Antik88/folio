@@ -19,6 +19,7 @@ public sealed class ReaderView
 
     readonly Terminal _term;
     readonly Screen _scr;
+    readonly Config _cfg;
     readonly ReaderSettings _set;
     readonly Keymap _km;
     readonly Lib _lib;
@@ -83,6 +84,7 @@ public sealed class ReaderView
     {
         _term = term;
         _scr = scr;
+        _cfg = cfg;
         _set = cfg.Reader;
         _km = cfg.ReaderKeys;
         _promptKeys = cfg.PromptKeys;
@@ -314,10 +316,12 @@ public sealed class ReaderView
         _savedState = State();
         try
         {
+            _term.Idle = AutoSave;
             Loop();
         }
         finally
         {
+            _term.Idle = null;
             Save();
             Tick();
             _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
@@ -411,6 +415,7 @@ public sealed class ReaderView
     /// <summary>Keep the position safe from a crash or a closed window.</summary>
     void AutoSave()
     {
+        if (_found != null) return; // a search only looks around
         if (_clock.Elapsed.TotalSeconds - _savedAt >= _set.AutosaveSeconds && State() != _savedState) SaveQuietly();
     }
 
@@ -420,6 +425,7 @@ public sealed class ReaderView
         int last = _docs.Length - 1;
         int total = _lines.Count;
 
+        if (_km.ActionOf(k) is { } a && a.StartsWith(Keymap.Command)) return RunCommand(_cfg.KeyBindings.Commands[a[Keymap.Command.Length..]].Trim());
         if (_km.Is("ScrollDown", k))
         {
             if (_spread == 2) return Keymap.Do("PageDown");
@@ -499,6 +505,7 @@ public sealed class ReaderView
         {
             if (!hadCount) _theme = (_theme + 1) % _themes.Reader.Count;
             else if (int.TryParse(countText, out int t) && t < _themes.Reader.Count) _theme = t;
+            _cfg.Remember(Config.ThemeFile, nameof(ThemeConfig.Start), _themes.Start = Theme.Name);
         }
         else if (_km.Is("AddBookmark", k)) return AddBookmark();
         else if (_km.Is("ShowBookmarks", k)) return ShowBookmarks();
@@ -536,7 +543,8 @@ public sealed class ReaderView
             SaveQuietly();
             _status = " Progress reset ";
         }
-        else if (_km.Is("ShowHideProgress", k)) _showProgress = !_showProgress;
+        else if (_km.Is("ShowHideProgress", k))
+            _cfg.Remember(Config.ReaderFile, nameof(ReaderSettings.ShowProgressIndicator), _set.ShowProgressIndicator = _showProgress = !_showProgress);
         else if (_km.Is("TTSToggle", k))
         {
             _speaker ??= Speaker.Create(_set, _book.Meta.Language);
@@ -549,6 +557,7 @@ public sealed class ReaderView
                 return _win.Text("Screen is too small", $"Min: {MinSpreadCols} cols x 12 rows", ["DoubleSpreadToggle"]);
             var st = State();
             SetSpread(_spread == 1 ? 2 : 1);
+            _cfg.Remember(Config.ReaderFile, nameof(ReaderSettings.StartWithDoubleSpread), _set.StartWithDoubleSpread = _spread == 2);
             Go(st.Chapter, rel: st.RelPctg);
         }
         else if (_km.Is("Redraw", k)) _scr.Invalidate();
@@ -731,9 +740,12 @@ public sealed class ReaderView
     string HelpText()
     {
         var sb = new StringBuilder("Key Bindings:\n");
-        int dig = Keymap.Reader.Max(d => TextWidth.Of(_km.KeysOf(d.Action))) + 2;
+        var commands = _cfg.KeyBindings.Commands.Select(c => (Keys: _km.KeysOf(Keymap.Command + c.Key), Line: c.Value)).Where(c => c.Keys.Length > 0).ToList();
+        int dig = Keymap.Reader.Select(d => _km.KeysOf(d.Action)).Concat(commands.Select(c => c.Keys)).Max(TextWidth.Of) + 2;
         foreach (var (action, _) in Keymap.Reader)
             sb.Append(TextWidth.PadLeft(_km.KeysOf(action), dig)).Append("  ").Append(Regex.Replace(action, "(?<!^)([A-Z])", " $1")).Append('\n');
+        if (commands.Count > 0) sb.Append("\nYour commands:\n");
+        foreach (var (keys, line) in commands) sb.Append(TextWidth.PadLeft(keys, dig)).Append("  ").Append(line).Append('\n');
         string color = _km.First("SwitchColor"), width = _km.First("SetWidth"), mark = _km.First("MarkPosition"), jump = _km.First("JumpToPosition");
         sb.Append("\nYou can change every key in keys.json.");
         sb.Append($"\nA count before {color} picks a colour theme (0{color} 1{color} 2{color}, see theme.json); before {width} sets the width (60{width}).");
@@ -787,6 +799,74 @@ public sealed class ReaderView
         _win.Busy("Loading...");
         var (ok, text) = External.Define(client, word.Trim());
         return _win.Text(ok ? "Definition: " + word.ToUpperInvariant() : "Error: " + client, text, ["DefineWord"]);
+    }
+
+    /// <summary>
+    /// A command from keys.json. Folio shows what it prints; with "!" at the start the program gets the terminal,
+    /// and with "&amp;" at the end folio does not wait for it.
+    /// </summary>
+    Key? RunCommand(string line)
+    {
+        string? word = null;
+        if (line.Contains("{word}"))
+        {
+            word = Prompt.Read(_term, _scr, _promptKeys, " Word:", () => Render(flush: false), prefixStyle: Theme.Status, textStyle: Style.Default)?.Trim();
+            if (string.IsNullOrEmpty(word)) return null;
+        }
+        string? Value(string name) => name switch
+        {
+            "file" => _book.Path,
+            "title" => _book.Meta.Title ?? Path.GetFileNameWithoutExtension(_book.Path),
+            "author" => _book.Meta.Creator ?? "",
+            "chapter" => CurrentToc() is >= 0 and var n ? _book.Toc[n].Label.Trim() : "",
+            "percent" => ((int)((Progress() ?? _progress ?? 0) * 100)).ToString(),
+            "text" => PageText("\n\n").Trim(),
+            "word" => word,
+            _ => null,
+        };
+
+        var size = _term.Size;
+        try
+        {
+            var psi = External.Command(line.TrimStart('!').TrimEnd('&'), Value);
+            string program = Path.GetFileNameWithoutExtension(psi.FileName);
+            if (line.EndsWith('&'))
+            {
+                External.Start(psi);
+                _status = $" Started {program} ";
+            }
+            else if (line.StartsWith('!'))
+            {
+                int code = 0;
+                _term.Suspend(() =>
+                {
+                    using var p = Process.Start(psi)!;
+                    p.WaitForExit();
+                    code = p.ExitCode;
+                });
+                _lastKeyAt = _clock.Elapsed.TotalSeconds; // this was not reading
+                _scr.Invalidate();
+                if (code != 0) _status = $" {program}: exit code {code} ";
+            }
+            else
+            {
+                using var stop = new CancellationTokenSource();
+                var run = Task.Run(() => External.Run(psi, stop.Token));
+                _win.Busy($"Running {program}... {_km.First("Quit")} stops it");
+                while (!run.IsCompleted)
+                    if (_km.Is("Quit", _term.ReadKey(timeoutMs: 50))) stop.Cancel();
+                var (ok, output, error) = run.GetAwaiter().GetResult();
+                if (!ok) return _win.Text("Error: " + program, error, []);
+                var text = External.Decode(output).TrimEnd();
+                if (text.Length > 0) return _win.Text(program, text, []);
+                _status = $" {program} finished ";
+            }
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return _win.Text("Error: command", e.Message, []);
+        }
+        return _term.Size == size ? null : Key.Resize;
     }
 
     Key? OpenImage()
@@ -933,22 +1013,29 @@ public sealed class ReaderView
     }
 
     // ----------------------------------------------------------------- tts
-    Key Speak()
+    /// <summary>The text on the screen, with <paramref name="gap"/> for an empty line.</summary>
+    string PageText(string gap)
     {
         var sb = new StringBuilder();
         for (int r = _row; r < Math.Min(_lines.Count, _row + Page); r++)
         {
             var l = _lines[r];
             if (l.Kind is LineKind.Image or LineKind.Decoration) continue;
-            if (string.IsNullOrWhiteSpace(l.Text)) sb.Append("\n. \n");
+            if (string.IsNullOrWhiteSpace(l.Text)) sb.Append(gap);
             else if (l.Text.EndsWith(Layout.SoftBreak)) sb.Append(l.Text.TrimStart()[..^2]); // the word goes on
             else sb.Append(l.Text.Trim()).Append(' ');
         }
+        return sb.ToString();
+    }
+
+    Key Speak()
+    {
+        var text = PageText("\n. \n");
         _scr.Put(Rows - 1, 0, " Speaking! ", Theme.Status);
         _scr.Flush();
         try
         {
-            _speaker!.Speak(sb.ToString());
+            _speaker!.Speak(text);
             while (true)
             {
                 var k = _term.ReadKey(timeoutMs: 200);

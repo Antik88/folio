@@ -89,13 +89,14 @@ a little differently than in epy.
 | `i` | details panel |
 | `c` | covers on / off |
 | `t` | reading tracker: goal, streak, calendar, totals |
+| `,` | settings: see and change every value of the settings files |
 | `m` / `U` | finished / unread |
 | `r` | set the total progress back to the current position |
 | `R` | reset progress (with confirmation; bookmarks and sessions stay) |
 | `dd` / `u` | remove from the list (progress is kept) / restore |
 | `D` | delete the book: file to the Recycle Bin, progress and bookmarks deleted (with confirmation; sessions stay) |
 | `a` / `Ctrl-r` | add a folder / rescan |
-| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` |
+| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` `:settings` |
 | `q` `ZZ` | quit |
 
 ## Reader (`?` inside)
@@ -160,6 +161,16 @@ Each topic has its own file in `~/.folio` (the `FOLIO_HOME` variable changes the
 `folio --config` lists the files). Folio creates the files on the first start with all settings in
 them, and reads them at the start of the program. If a file has an error, folio names the file
 and stops. It does not overwrite that file.
+
+`,` in the library (or `:settings`) opens the settings page. It lists every file with its values, and you can change them there:
+
+* `Enter` switches a value with fixed choices (`true` / `false`, the sort order) to the next one. For other values it
+  opens an input line. Separate the items of a list with commas.
+* `Tab` goes to the next file. `/`, `n` and `N` search in the names and values. `q` or `Esc` closes the page.
+* `(add)` makes a new entry in `Converters` or `Commands`. An empty value removes the entry.
+* Folio saves each change at once, and does not accept a value that does not fit. Changes to the reader apply to the next
+  book that you open.
+* To add or remove a color theme, edit `theme.json`.
 
 Folio remembers the view that you choose with a key: the filter, the sort order, the details panel and the covers in
 the library, and the color theme, the two columns and the progress in the reader. It writes only that value into the file.
@@ -341,6 +352,6 @@ src/Folio/
   Text/                 HTML tokenizer, document model, line wrapping, character width
   Formats/              the table of formats (Ebook.cs), EPUB, FB2, PDF, URL, MOBI/AZW/AZW3 (Formats/Mobi), and the rest in TextBook.cs
   Reading/              reader, windows (contents, bookmarks, help), other programs (commands, converters, dictionary, images, TTS)
-  Browser/              library, covers, tracker window
+  Browser/              library, covers, tracker window, settings page
   Data/                 SQLite storage, config files, tracker, import from epy
 ```

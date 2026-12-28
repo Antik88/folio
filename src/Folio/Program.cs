@@ -60,8 +60,8 @@ public static class Program
             return 1;
         }
 
-        Ebooks.Converters = cfg.Setting.Converters ?? new();
-        using var lib = new Lib { FinishedThreshold = cfg.Tracker.FinishedThreshold, MinSessionSeconds = cfg.Tracker.MinSessionSeconds, ScanIgnore = cfg.Setting.ScanIgnore ?? [] };
+        using var lib = new Lib();
+        Apply(cfg, lib);
         string startMessage = "";
         if (lib.GetMeta("epy_imported") == null && AppPaths.EpyDir is { } epyDir && args.FirstOrDefault() != "--import-epy")
         {
@@ -245,6 +245,18 @@ public static class Program
         }
     }
 
+    /// <summary>Pass the settings on to the parts that do not read them from <see cref="Config"/>.</summary>
+    internal static void Apply(Config cfg, Lib lib, Screen? scr = null)
+    {
+        Ebooks.Converters = cfg.Setting.Converters ?? new();
+        lib.FinishedThreshold = cfg.Tracker.FinishedThreshold;
+        lib.MinSessionSeconds = cfg.Tracker.MinSessionSeconds;
+        lib.ScanIgnore = cfg.Setting.ScanIgnore ?? [];
+        if (scr == null) return;
+        scr.TrueColor = !cfg.Setting.Colors256 && Environment.GetEnvironmentVariable("FOLIO_COLORS") is not ("256" or "8bit");
+        scr.Invalidate();
+    }
+
     // ------------------------------------------------------------------ app
     static int RunApp(Config cfg, Lib lib, string? openFirst, string startMessage)
     {
@@ -252,10 +264,8 @@ public static class Program
         try
         {
             term.Enter();
-            var scr = new Screen(term)
-            {
-                TrueColor = !cfg.Setting.Colors256 && Environment.GetEnvironmentVariable("FOLIO_COLORS") is not ("256" or "8bit"),
-            };
+            var scr = new Screen(term);
+            Apply(cfg, lib, scr);
             string message = startMessage;
             string? select = null;
             if (openFirst != null)

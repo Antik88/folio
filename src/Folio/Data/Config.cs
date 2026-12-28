@@ -130,6 +130,7 @@ sealed class ThemeColorConverter : JsonConverter<ThemeColor>
         {
             var s = r.GetString()!.Trim();
             if (s.Equals("default", StringComparison.OrdinalIgnoreCase)) return ThemeColor.Default;
+            if (int.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) && n is >= -1 and <= 255) return new(n);
             if (s.Length == 7 && s[0] == '#' && int.TryParse(s.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb))
                 return new(Tui.Style.RgbFlag | rgb);
         }
@@ -277,8 +278,8 @@ public sealed class KeysConfig
 /// </summary>
 public sealed class Config
 {
-    public const string MainFile = "config.json", ReaderFile = "reader.json", ThemeFile = "theme.json";
-    public static readonly string[] Files = [MainFile, ReaderFile, ThemeFile, "keys.json", "tracker.json"];
+    public const string MainFile = "config.json", ReaderFile = "reader.json", ThemeFile = "theme.json", KeysFile = "keys.json", TrackerFile = "tracker.json";
+    public static readonly string[] Files = [MainFile, ReaderFile, ThemeFile, KeysFile, TrackerFile];
     string _root = "";
 
     public Settings Setting { get; private set; } = new();
@@ -306,6 +307,7 @@ public sealed class Config
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString, // the settings page sends what the user typed
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // "<C-d>", not "\u003CC-d\u003E"
         Converters = { new JsonStringEnumConverter() },
     };
@@ -369,6 +371,58 @@ public sealed class Config
         }
         catch (Exception e) when (e is JsonException or ArgumentException) { }
     });
+
+    /// <summary>Read the files again: the user may have edited them since the start.</summary>
+    /// <exception cref="InvalidDataException">A file is not valid; the settings stay as they were.</exception>
+    public void Reload()
+    {
+        var c = Load(_root);
+        (Setting, Reader, Theme, KeyBindings, Tracker) = (c.Setting, c.Reader, c.Theme, c.KeyBindings, c.Tracker);
+    }
+
+    public string PathOf(string file) => Path.Combine(_root, file);
+
+    object Section(string file) => file switch
+    {
+        MainFile => Setting,
+        ReaderFile => Reader,
+        ThemeFile => Theme,
+        KeysFile => KeyBindings,
+        TrackerFile => Tracker,
+        _ => throw new ArgumentException(file),
+    };
+
+    /// <summary>All settings of one file, as they are in it.</summary>
+    public JsonObject Contents(string file) => JsonSerializer.SerializeToNode(Section(file), Section(file).GetType(), Json)!.AsObject();
+
+    /// <summary>Change one value in a file and use it. <paramref name="path"/> has the names (or list positions) that lead to it; null removes it.</summary>
+    /// <exception cref="InvalidDataException">The value does not fit, or a file has an error. The file stays as it is.</exception>
+    public void Change(string file, string[] path, JsonNode? value)
+    {
+        Reload();
+        var root = Contents(file);
+        JsonNode? at = root;
+        foreach (var name in path[..^1])
+            at = at switch
+            {
+                JsonObject o => o[name],
+                JsonArray a when int.TryParse(name, out int i) && i < a.Count => a[i],
+                _ => null,
+            };
+        if (at is not JsonObject parent) throw new InvalidDataException($"{file} has changed, try again");
+        if (value == null) parent.Remove(path[^1]);
+        else parent[path[^1]] = value;
+
+        var text = root.ToJsonString(Json);
+        try { (JsonSerializer.Deserialize(text, Section(file).GetType(), Json) as KeysConfig)?.Complete(); }
+        catch (JsonException e)
+        {
+            // the messages of .NET name its types; ours explain the value
+            throw new InvalidDataException(e.Message.Contains(" Path: ") ? $"{path[^1]} cannot be {value?.ToJsonString(Json)}" : $"{path[^1]}: {e.Message}");
+        }
+        File.WriteAllText(PathOf(file), text);
+        Reload();
+    }
 
     /// <summary>Read a file over the defaults, then write it back if settings are missing in it.</summary>
     static T Sync<T>(string path, T value, bool read = true, Action<T>? fix = null) where T : class

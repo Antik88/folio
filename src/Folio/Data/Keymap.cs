@@ -30,7 +30,7 @@ public sealed partial class Keymap
         ("ScreenTop", "H"), ("ScreenMiddle", "M"), ("ScreenBottom", "L"), ("Open", "l o <Enter> <Right>"),
         ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("ClearSearch", "<Esc>"),
         ("Filter", "f <Tab>"), ("PrevFilter", "<S-Tab>"), ("Sort", "s"), ("ReverseSort", "S"),
-        ("Details", "i"), ("Covers", "c"), ("Tracker", "t"),
+        ("Details", "i"), ("Covers", "c"), ("Tracker", "t"), ("Settings", ","),
         ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "dd"), ("Undo", "u"), ("Delete", "D"),
         ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "? <F1>"), ("Redraw", "<C-l>"), ("Quit", "q ZZ ZQ <C-c>"),
     ];

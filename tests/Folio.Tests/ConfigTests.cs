@@ -1,3 +1,4 @@
+using Folio.Browser;
 using Folio.Data;
 using Folio.Tui;
 
@@ -191,6 +192,57 @@ public sealed class ConfigTests : IDisposable
         File.WriteAllText(File_("config.json"), "{ \"half");
         cfg.Remember(Config.MainFile, nameof(Settings.LibrarySort), "added");
         Assert.Equal("{ \"half", File.ReadAllText(File_("config.json")));
+    }
+
+    [Fact]
+    public void The_settings_page_changes_every_kind_of_value()
+    {
+        var cfg = Config.Load(_dir);
+        SettingsView.Row Row(string label) => SettingsView.Rows(cfg).Single(r => r.Label == label && !r.Add);
+        void Type(string label, string text) { var r = Row(label); cfg.Change(r.File, r.Path, SettingsView.Parse(r, text)); }
+
+        Type("DailyGoalMinutes", "45");
+        Type("FinishedThreshold", "0.9");
+        Type("Covers", "false");
+        Type("ScanIgnore", "txt, md");
+        Type("TTSEngineArgs", """["a,b"]""");
+        Type("Reader.dark.Background", "17");
+        Type("Reader.light.Background", "#ff0000");
+        Type("Library.Down", "e <Down>");
+        cfg.Change(Config.MainFile, ["Converters", "odt"], "pandoc {file}");
+        foreach (var c in new[] { cfg, Config.Load(_dir) })
+        {
+            Assert.Equal((45, 0.9, false), (c.Tracker.DailyGoalMinutes, c.Tracker.FinishedThreshold, c.Setting.Covers));
+            Assert.Equal(["txt", "md"], c.Setting.ScanIgnore);
+            Assert.Equal(["a,b"], c.Reader.TTSEngineArgs);
+            Assert.Equal([-1, 17, Style.Rgb(255, 0, 0)], c.Theme.Reader.Select(t => t.Background.Value));
+            Assert.True(c.LibraryKeys.Is("Down", new Key("e")));
+            Assert.Equal("pandoc {file}", c.Setting.Converters!["odt"]);
+        }
+        Assert.Contains("\"DailyGoalMinutes\": 45", File.ReadAllText(File_("tracker.json"))); // a number, not a text
+        Assert.Equal(("txt, md", """["a,b"]"""), (SettingsView.Show(Row("ScanIgnore").Value), SettingsView.Show(Row("TTSEngineArgs").Value)));
+        Type("Converters.odt", "");
+        Assert.Empty(Config.Load(_dir).Setting.Converters!);
+
+        // every row with choices has its value among them
+        Assert.All(SettingsView.Rows(cfg), r => Assert.True(SettingsView.Choices(r, cfg) is not { } c || c.Contains(SettingsView.Show(r.Value)), r.Label));
+    }
+
+    [Theory]
+    [InlineData("tracker.json", "DailyGoalMinutes", "much")]
+    [InlineData("tracker.json", "DailyGoalMinutes", "")]
+    [InlineData("theme.json", "Library.Accent", "blue-ish")]
+    [InlineData("theme.json", "Library.Accent", "256")]
+    [InlineData("keys.json", "Library.Down", "<C-?>")]
+    [InlineData("keys.json", "Commands.<C-?>", "trans {word}")]
+    public void The_settings_page_does_not_save_a_wrong_value(string file, string path, string text)
+    {
+        var cfg = Config.Load(_dir);
+        var before = File.ReadAllText(File_(file));
+        var e = Assert.Throws<InvalidDataException>(() => cfg.Change(file, path.Split('.'), text));
+        Assert.DoesNotContain("System.", e.Message);
+        Assert.Equal(before, File.ReadAllText(File_(file)));
+        Assert.Equal(20, cfg.Tracker.DailyGoalMinutes);
     }
 
     [Fact]

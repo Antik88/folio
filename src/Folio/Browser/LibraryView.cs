@@ -56,8 +56,8 @@ public static class Fmt
 /// <summary>The library browser (a port of epyl's curses UI), vim-style keys.</summary>
 public sealed class LibraryView
 {
-    static readonly string[] Filters = ["all", Status.Reading, Status.Unread, Status.Finished];
-    static readonly string[] Sorts = ["recent", "title", "author", "progress", "added"];
+    internal static readonly string[] Filters = ["all", Status.Reading, Status.Unread, Status.Finished];
+    internal static readonly string[] Sorts = ["recent", "title", "author", "progress", "added"];
     static readonly Dictionary<string, string> Glyph = new()
     {
         [Status.Reading] = "●", [Status.Unread] = "○", [Status.Finished] = "✓",
@@ -78,7 +78,7 @@ public sealed class LibraryView
         ("Filter", "filter: all → reading → unread → finished"), ("PrevFilter", "the same filters backwards"),
         ("Sort", "cycle sort order"), ("ReverseSort", "reverse sort order"),
         ("Details", "toggle the details panel"), ("Covers", "toggle book covers in the details panel"),
-        ("Tracker", "reading tracker (goal, streak, calendar, totals)"),
+        ("Tracker", "reading tracker (goal, streak, calendar, totals)"), ("Settings", "settings: see and change every value of the settings files"),
         ("", "Tracking"),
         ("ToggleFinished", "toggle finished"), ("MarkUnread", "mark unread"), ("ResetTotal", "set the total back to the current position"),
         ("ResetProgress", "reset progress (asks first; bookmarks and sessions stay)"),
@@ -94,9 +94,9 @@ public sealed class LibraryView
          Commands
            :q  :add DIR  :rmdir DIR  :folders  :rescan  :sort NAME  :filter NAME  :N (go to book N)
            :import (bring over epy's progress again)
-           :export FILE (all reading sessions as CSV)
+           :export FILE (all reading sessions as CSV)  :settings
 
-         You can change every key in keys.json.
+         You can change every key in the settings (keys.json).
          Keys follow the physical keyboard, so they work with a Russian or Belarusian layout too.
          Settings: config.json, reader.json, theme.json, keys.json, tracker.json (folio --config).
         """;
@@ -105,10 +105,10 @@ public sealed class LibraryView
     readonly Screen _scr;
     readonly Lib _lib;
     readonly Config _cfg;
-    readonly Settings _set;
-    readonly LibraryTheme _theme;
-    readonly TrackerConfig _goals;
-    readonly Keymap _keys, _windowKeys, _promptKeys;
+    Settings _set => _cfg.Setting;
+    LibraryTheme _theme => _cfg.Theme.Library;
+    TrackerConfig _goals => _cfg.Tracker;
+    Keymap _keys = null!, _windowKeys = null!, _promptKeys = null!;
     Tracker _tracker = null!;
     List<Book> _books = new();
     List<Book> _view = new();
@@ -139,16 +139,6 @@ public sealed class LibraryView
         _scr = scr;
         _lib = lib;
         _cfg = cfg;
-        var set = _set = cfg.Setting;
-        _theme = cfg.Theme.Library;
-        _goals = cfg.Tracker;
-        _keys = cfg.LibraryKeys;
-        _windowKeys = cfg.WindowKeys;
-        _promptKeys = cfg.PromptKeys;
-        if (Filters.Contains(set.LibraryFilter)) _filter = set.LibraryFilter;
-        if (Sorts.Contains(set.LibrarySort)) _sort = set.LibrarySort;
-        _reverse = set.LibraryReverseSort;
-        _showInfo = set.ShowDetails;
         var env = Environment.GetEnvironmentVariable("FOLIO_COVERS");
         bool coversOff = env is "0" or "off" or "no" or "false";
         if (coversOff) _coversWhy = "Covers are off (FOLIO_COVERS=0)";
@@ -157,8 +147,34 @@ public sealed class LibraryView
             try { _store = new CoverStore(AppPaths.Covers); }
             catch (IOException e) { _coversWhy = "Cover cache unavailable: " + e.Message; }
         }
-        _showCovers = _store != null && set.Covers;
+        TakeSettings();
         Reload(selectKey);
+    }
+
+    void TakeSettings()
+    {
+        _keys = _cfg.LibraryKeys;
+        _windowKeys = _cfg.WindowKeys;
+        _promptKeys = _cfg.PromptKeys;
+        if (Filters.Contains(_set.LibraryFilter)) _filter = _set.LibraryFilter;
+        if (Sorts.Contains(_set.LibrarySort)) _sort = _set.LibrarySort;
+        _reverse = _set.LibraryReverseSort;
+        _showInfo = _set.ShowDetails;
+        _showCovers = _store != null && _set.Covers;
+    }
+
+    void OpenSettings()
+    {
+        try { _cfg.Reload(); }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            Message = e.Message;
+            return;
+        }
+        new SettingsView(_term, _scr, _cfg).Run();
+        Program.Apply(_cfg, _lib, _scr);
+        TakeSettings();
+        Reload();
     }
 
     Book? Current => _cursor >= 0 && _cursor < _view.Count ? _view[_cursor] : null;
@@ -614,6 +630,9 @@ public sealed class LibraryView
             case "stats" or "tracker":
                 Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals), center: true);
                 break;
+            case "settings" or "config" or "set":
+                OpenSettings();
+                break;
             case "export" when arg.Length > 0:
                 try { Message = $"Exported {_lib.ExportSessions(arg)} session(s) to {arg}"; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { Message = e.Message; }
@@ -758,6 +777,7 @@ public sealed class LibraryView
                     }
                     break;
                 case "Tracker": Popup("Reading tracker", TrackerView.Lines(_lib, _books, _goals), center: true); break;
+                case "Settings": OpenSettings(); break;
                 case "ToggleFinished": ToggleFinished(); break;
                 case "MarkUnread":
                 {

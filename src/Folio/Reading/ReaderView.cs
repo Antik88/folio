@@ -548,7 +548,7 @@ public sealed class ReaderView
         else if (_km.Is("TTSToggle", k))
         {
             _speaker ??= Speaker.Create(_set, _book.Meta.Language);
-            if (_speaker == null) return _win.Text("Text to speech", "No TTS engine found.\n\nWindows uses its built-in voices; elsewhere install espeak-ng, mimic or pico2wave.", ["TTSToggle"]);
+            if (_speaker == null) return _win.Text("Text to speech", "No TTS engine found.\n\nWindows uses its built-in voices; elsewhere install espeak-ng, mimic, pico2wave, or gtts-cli with mpv.", ["TTSToggle"]);
             _speaking = true;
         }
         else if (_km.Is("DoubleSpreadToggle", k))

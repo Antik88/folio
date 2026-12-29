@@ -32,7 +32,7 @@ public sealed class Keymap
         ("Filter", "f <Tab>"), ("PrevFilter", "<S-Tab>"), ("Sort", "s"), ("ReverseSort", "S"),
         ("Details", "i"), ("Covers", "c"), ("Tracker", "t"), ("Settings", ","),
         ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "dd"), ("Undo", "u"), ("Delete", "D"), ("EditTags", "T"),
-        ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "? <F1>"), ("Redraw", "<C-l>"), ("Quit", "q ZZ ZQ <C-c>"),
+        ("AddFolder", "a"), ("Catalog", "O"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "? <F1>"), ("Redraw", "<C-l>"), ("Quit", "q ZZ ZQ <C-c>"),
     ];
 
     /// <summary>Lists and questions; they scroll with the keys of the reader or the library.</summary>

@@ -105,11 +105,7 @@ public static class Program
                 case "--catalog":
                     try
                     {
-                        return Libraries.AddOn<ICatalog>("opds").Run(args[1..], AppPaths.Books, Console.In, Console.Out, path =>
-                        {
-                            var (title, author, tags) = Ebooks.ReadMetadata(path);
-                            lib.UpsertBook(path, title, author, unhide: true, tags: tags);
-                        });
+                        return Libraries.AddOn<ICatalog>("opds").Run(args[1..], AppPaths.Books, Console.In, Console.Out, path => AddDownloaded(lib, path));
                     }
                     catch (BookException e) { return Fail(e.Message); }
                 case "--folders":
@@ -392,8 +388,14 @@ public static class Program
         return null;
     }
 
-    /// <summary>Ask to download the add-on that a book needs.</summary>
-    static bool Offer(Terminal term, Screen scr, Config cfg, string addOn)
+    internal static void AddDownloaded(Lib lib, string path)
+    {
+        var (title, author, tags) = Ebooks.ReadMetadata(path);
+        lib.UpsertBook(path, title, author, unhide: true, tags: tags);
+    }
+
+    /// <summary>Ask to download the add-on that a book or the catalog needs.</summary>
+    internal static bool Offer(Terminal term, Screen scr, Config cfg, string addOn)
     {
         Key k;
         do

@@ -86,7 +86,7 @@ public sealed class LibraryView
         ("Delete", "delete the book: file, progress and bookmarks (asks first)"),
         ("EditTags", "your own tags, with commas between them"),
         ("", "Library"),
-        ("AddFolder", "add a folder to watch (scanned recursively)"), ("Rescan", "rescan watched folders"),
+        ("AddFolder", "add a folder to watch (scanned recursively)"), ("Catalog", "find and download free books online"), ("Rescan", "rescan watched folders"),
         ("Command", "commands, see below"), ("Redraw", "draw the screen again"), ("Help", "this help"), ("Quit", "quit"),
     ];
 
@@ -95,6 +95,7 @@ public sealed class LibraryView
          Commands
            :q  :add DIR  :rmdir DIR  :folders  :rescan  :sort NAME  :filter NAME  :N (go to book N)
            :tag NAME (only books with this tag; Esc shows all)  :tag (list of all tags)
+           :catalog WORDS (search Project Gutenberg)  :catalog URL (another OPDS catalog, such as Calibre)
            :import (bring over epy's progress again)
            :export FILE (all reading sessions as CSV)  :settings
 
@@ -645,6 +646,9 @@ public sealed class LibraryView
                     RebuildView();
                 }
                 break;
+            case "catalog":
+                OpenCatalog(arg);
+                break;
             case "help" or "h":
                 Popup("Help", HelpLines());
                 break;
@@ -678,6 +682,42 @@ public sealed class LibraryView
                 break;
         }
         return false;
+    }
+
+    /// <summary>The list and the prompt of <c>folio --catalog</c>, then back to the library with the last new book selected.</summary>
+    void OpenCatalog(string words = "")
+    {
+        ICatalog catalog;
+        try
+        {
+            try { catalog = Libraries.AddOn<ICatalog>("opds"); }
+            catch (BookException e) when (e.AddOn is { } addOn && Program.Offer(_term, _scr, _cfg, addOn))
+            {
+                Libraries.Download(addOn);
+                catalog = Libraries.AddOn<ICatalog>(addOn);
+            }
+        }
+        catch (BookException e)
+        {
+            Message = e.Message.ReplaceLineEndings(" ");
+            return;
+        }
+        string? last = null;
+        // ponytail: Ctrl-C does not stop a download here, it ends after 10 minutes at most; give ICatalog.Run a CancellationToken if that matters
+        _term.Suspend(() =>
+        {
+            int result = catalog.Run(words.Split(' ', StringSplitOptions.RemoveEmptyEntries), AppPaths.Books, Console.In, Console.Out, path => Program.AddDownloaded(_lib, last = path));
+            if (result == 0) return;
+            Console.Write("\nEnter = back to the library: "); // the library would hide the error
+            Console.ReadLine();
+        });
+        _scr.Invalidate();
+        if (last == null) return;
+        // the new book has to be visible
+        _filter = "all";
+        _tag = null;
+        Reload(Lib.PathKey(last));
+        Message = $"Added: {Current?.DisplayTitle}";
     }
 
     void AddFolder(string folder)
@@ -851,6 +891,7 @@ public sealed class LibraryView
                     if (!string.IsNullOrEmpty(folder)) AddFolder(folder);
                     break;
                 }
+                case "Catalog": OpenCatalog(); break;
                 case "Rescan": Rescan(); break;
                 case "Command":
                 {

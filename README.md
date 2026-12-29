@@ -88,6 +88,8 @@ Type the number of a category to open it, or the number of a book to download it
 `b` goes back and `q` quits. Folio takes the best format (EPUB, then AZW3, MOBI, FB2 and PDF), saves the book in `~/.folio/books`
 and adds it to the library. Catalogs that need a login do not work.
 
+In the library, `O` opens Project Gutenberg. `:catalog kafka` searches it, and `:catalog http://localhost:8080/opds` opens another catalog.
+
 ## Installation
 
 You need the .NET 10 SDK. On Linux, folio also needs the SQLite library of the system (`libsqlite3-0`, `sqlite-libs`).
@@ -162,7 +164,8 @@ a little differently than in epy.
 | `D` | delete the book: file to the Recycle Bin, progress and bookmarks deleted (with confirmation; sessions stay) |
 | `T` | your own tags for the book, with commas between them |
 | `a` / `Ctrl-r` | add a folder / rescan |
-| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:tag NAME` `:tag` `:N` `:import` `:export FILE` `:settings` |
+| `O` | find and download free books online, see [Catalogs](#catalogs) |
+| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:tag NAME` `:tag` `:catalog WORDS` `:N` `:import` `:export FILE` `:settings` |
 | `q` `ZZ` | quit |
 
 Folio reads tags from the files: EPUB subjects, FB2 genres, MOBI subjects, PDF and DOCX keywords, and the `tags:` list at the

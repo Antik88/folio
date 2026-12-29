@@ -30,7 +30,7 @@ public static class Program
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
           folio --get NAME...   install add-ons: images, web, pdf, asian-pdf, md, docs, or all
           folio --get           list the add-ons
-          folio --upgrade       install the latest version
+          folio --upgrade       install the latest version, also of your add-ons
           folio -v, --version
 
         Formats: epub, fb2, fb2.zip, mobi, azw, azw3. With add-ons: pdf, docx, doc, md, html, txt, URL,

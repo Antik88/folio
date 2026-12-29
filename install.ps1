@@ -18,6 +18,9 @@
         # --source, not --add-source: a package with the same name on nuget.org must not win
         dotnet tool update -g Folio.Reader --version $version --source $dir
         if ($LASTEXITCODE -ne 0) { throw 'folio was not installed. Close all folio windows and try again.' }
+        # the add-ons of the old version do not fit the new one
+        $root = if ($env:DOTNET_CLI_HOME) { $env:DOTNET_CLI_HOME } else { $env:USERPROFILE }
+        & (Join-Path $root '.dotnet\tools\folio.exe') --get installed
     }
     finally { Remove-Item -Recurse -Force $dir }
 }

@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Folio;
 
-/// <summary><c>folio --upgrade</c>: runs the install script if GitHub has a newer release.</summary>
+/// <summary><c>folio --upgrade</c>: runs the install script if GitHub has a newer release. The script also upgrades the add-ons.</summary>
 public static class Upgrade
 {
     const string Latest = "https://github.com/Antik88/folio/releases/latest";
@@ -32,7 +32,7 @@ public static class Upgrade
         if (latest <= current)
         {
             Console.WriteLine($"folio {current} is the latest version");
-            return 0;
+            return Libraries.Get(["installed"]); // the add-ons, if their download failed after the upgrade
         }
 
         Console.WriteLine($"Upgrading folio {current} to {latest}");

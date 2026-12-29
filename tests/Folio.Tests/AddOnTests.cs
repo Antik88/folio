@@ -54,4 +54,20 @@ public sealed class AddOnTests : IDisposable
         Assert.Contains("pdf: already installed", Folio("--get", "pdf").Output);
         Assert.Equal(1, Folio("--get", "nothing").Code);
     }
+
+    [Fact]
+    public void Get_installed_upgrades_only_the_add_ons_of_the_user()
+    {
+        foreach (var (addOn, library) in new[] { ("web", "Folio.Web"), ("asian-pdf", "Folio.Pdf"), ("pdf", "Folio.Pdf"), ("md", "Folio.Markdown") }) Pack(addOn, library);
+        Assert.Equal((0, ""), Folio("--get", "installed", "--from", _dir));
+
+        var addOns = Directory.CreateDirectory(Path.Combine(_dir, "addons")).FullName;
+        File.WriteAllText(Path.Combine(addOns, "web-0.0.1.br"), "old");
+        File.WriteAllText(Path.Combine(addOns, "pdf-0.0.1.br"), "old");
+        Assert.Equal(0, Folio("--get", "installed", "--from", _dir).Code);
+        var names = Directory.GetFiles(addOns).Select(f => Path.GetFileName(f)).Order().ToArray();
+        Assert.Equal(["pdf", "web"], names.Select(n => n[..n.LastIndexOf('-')]));
+        Assert.DoesNotContain(names, n => n.Contains("-0.0.1."));
+        Assert.Equal((0, ""), Folio("--get", "installed")); // nothing to do, so no download
+    }
 }

@@ -20,7 +20,7 @@ folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
 folio --get all       install the add-ons for pictures and more formats (see Add-ons)
 folio --get           list the add-ons
-folio --upgrade       install the latest version
+folio --upgrade       install the latest version, also of your add-ons
 ```
 
 Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8). With add-ons: PDF, DOCX, DOC, Markdown, HTML, TXT, URL.
@@ -42,7 +42,8 @@ The package has only the ebook formats, so it stays small (0.13 MB). Pictures an
 `folio --get pdf md` installs add-ons, and `folio --get all` installs all of them. If you open a book that needs an add-on,
 folio asks if it should download it. The files are in `~/.folio/addons`, and you can delete them there.
 
-An add-on fits only its version of folio. After an upgrade, folio downloads the new version of an add-on when a file needs it.
+An add-on fits only its version of folio. `folio --upgrade` also downloads the new version of each add-on that you have.
+If a download fails, run `folio --upgrade` again, or folio tries again when a file needs the add-on.
 Before 0.12 the images were in the package. If folio already has covers, it downloads `images` by itself.
 
 * **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and

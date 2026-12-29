@@ -141,6 +141,45 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void A_scan_replaces_the_tags_of_the_file_and_keeps_your_own()
+    {
+        var path = Book("tags.epub");
+        var key = Library.PathKey(path);
+        _lib.UpsertBook(path, "T");
+        Assert.True(_lib.NeedsMetadata(path)); // folio did not read the tags yet
+        _lib.UpsertBook(path, tags: Tags.FromFile(["Places -- Juvenile fiction", "Alice -- juvenile fiction", "Казка, #Fantasy", new string('x', 51)]));
+        Assert.False(_lib.NeedsMetadata(path));
+        Assert.Equal(["Places", "Juvenile fiction", "Alice", "Казка", "Fantasy"], _lib.GetBook(key)!.Tags);
+
+        _lib.SetOwnTags(key, " to read,, FANTASY , To Read");
+        _lib.UpsertBook(path, tags: "Fantasy, New");
+        _lib.UpsertBook(path);
+        Assert.Equal(["to read", "FANTASY", "New"], _lib.GetBook(key)!.Tags);
+        _lib.SetOwnTags(key, "");
+        _lib.UpsertBook(path, tags: "");
+        Assert.Empty(_lib.GetBook(key)!.Tags);
+        Assert.False(_lib.NeedsMetadata(path));
+    }
+
+    [Fact]
+    public void A_database_from_before_the_tags_gets_them()
+    {
+        var file = Path.Combine(_dir, "old.db");
+        var path = Book("old.epub");
+        using (var lib = new Library(file)) lib.UpsertBook(path, "Old", tags: "");
+        using (var db = new SqliteConnection("Data Source=" + file))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "ALTER TABLE books DROP COLUMN tags; ALTER TABLE books DROP COLUMN own_tags;";
+            cmd.ExecuteNonQuery();
+        }
+        using var again = new Library(file);
+        Assert.Equal("Old", Assert.Single(again.Books()).Title);
+        Assert.True(again.NeedsMetadata(path));
+    }
+
+    [Fact]
     public void Not_finished_lasts_until_the_end_is_reached_again()
     {
         var path = Book("n.epub");

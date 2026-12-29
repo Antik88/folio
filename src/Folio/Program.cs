@@ -107,8 +107,8 @@ public static class Program
                     {
                         return Libraries.AddOn<ICatalog>("opds").Run(args[1..], AppPaths.Books, Console.In, Console.Out, path =>
                         {
-                            var (title, author) = Ebooks.ReadMetadata(path);
-                            lib.UpsertBook(path, title, author, unhide: true);
+                            var (title, author, tags) = Ebooks.ReadMetadata(path);
+                            lib.UpsertBook(path, title, author, unhide: true, tags: tags);
                         });
                     }
                     catch (BookException e) { return Fail(e.Message); }

@@ -26,6 +26,37 @@ public sealed class DocumentTests : IDisposable
         return Blocks(book);
     }
 
+    [Fact]
+    public void Tags_come_from_the_keywords()
+    {
+        var docx = Write("t.docx", File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Samples", "sample.docx")));
+        using (var zip = ZipFile.Open(docx, ZipArchiveMode.Update))
+        {
+            zip.GetEntry("docProps/core.xml")!.Delete();
+            using var w = new StreamWriter(zip.CreateEntry("docProps/core.xml").Open());
+            w.Write("""<cp:coreProperties xmlns:cp="c"><cp:category>Manual</cp:category><cp:keywords>one; two</cp:keywords></cp:coreProperties>""");
+        }
+        Assert.Equal("Manual, one, two", Ebooks.ReadMetadata(docx).Tags);
+
+        // two records: a header of 136 bytes with the EXTH list (two subjects), and the text
+        const int head = 78 + 2 * 8;
+        var mobi = new byte[head + 136];
+        void Number(int at, int value) => System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(mobi.AsSpan(at), value);
+        "BOOKMOBI"u8.CopyTo(mobi.AsSpan(60));
+        mobi[77] = 2;
+        Number(78, head);
+        mobi[head + 1] = 1; // no compression
+        mobi[head + 9] = 1; // one text record
+        "MOBI"u8.CopyTo(mobi.AsSpan(head + 16));
+        Number(head + 20, 120);
+        Number(head + 28, 65001);
+        Number(head + 0x80, 0x40);
+        byte[] list = [.. "EXTH"u8, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 105, 0, 0, 0, 11, .. "one"u8, 0, 0, 0, 105, 0, 0, 0, 11, .. "two"u8];
+        Number(86, mobi.Length + list.Length);
+        Number(head + 4, 8);
+        Assert.Equal("one, two", Folio.Data.Tags.FromFile(Ebooks.Open(Write("t.mobi", [.. mobi, .. list, .. "<p>x</p>"u8])).Meta.Tags));
+    }
+
     [Theory]
     [InlineData("sample.docx")]
     [InlineData("sample.doc")]

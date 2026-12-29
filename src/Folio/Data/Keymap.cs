@@ -31,7 +31,7 @@ public sealed class Keymap
         ("Search", "/"), ("NextMatch", "n"), ("PrevMatch", "N"), ("ClearSearch", "<Esc>"),
         ("Filter", "f <Tab>"), ("PrevFilter", "<S-Tab>"), ("Sort", "s"), ("ReverseSort", "S"),
         ("Details", "i"), ("Covers", "c"), ("Tracker", "t"), ("Settings", ","),
-        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "dd"), ("Undo", "u"), ("Delete", "D"),
+        ("ToggleFinished", "m"), ("MarkUnread", "U"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Remove", "dd"), ("Undo", "u"), ("Delete", "D"), ("EditTags", "T"),
         ("AddFolder", "a"), ("Rescan", "<C-r>"), ("Command", ":"), ("Help", "? <F1>"), ("Redraw", "<C-l>"), ("Quit", "q ZZ ZQ <C-c>"),
     ];
 

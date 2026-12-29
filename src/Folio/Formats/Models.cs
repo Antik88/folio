@@ -10,7 +10,8 @@ public sealed record BookMeta(
     string? Language = null,
     string? Format = null,
     string? Identifier = null,
-    string? Source = null);
+    string? Source = null,
+    IEnumerable<string>? Tags = null);
 
 /// <summary>
 /// A table-of-contents entry. <see cref="ChapterIndex"/> indexes the book's chapters

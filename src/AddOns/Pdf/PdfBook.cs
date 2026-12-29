@@ -79,7 +79,8 @@ public sealed class PdfBook : HtmlEbook
         var title = pdf.Information.Title?.Trim();
         if (string.IsNullOrEmpty(title) || JunkTitle.IsMatch(title)) title = null;
         var author = pdf.Information.Author?.Trim();
-        return new BookMeta(Title: title, Creator: string.IsNullOrEmpty(author) ? null : author, Description: pdf.Information.Subject);
+        return new BookMeta(Title: title, Creator: string.IsNullOrEmpty(author) ? null : author, Description: pdf.Information.Subject,
+            Tags: [pdf.Information.Keywords ?? ""]);
     }
 
     static readonly Regex JunkTitle = new(@"^(microsoft word|untitled|document\d*$)|\.(docx?|indd|tex|dvi|qxd|pdf|rtf)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

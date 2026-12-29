@@ -36,6 +36,18 @@ public class PdfTests
     }
 
     [Fact]
+    public void Tags_come_from_the_keywords()
+    {
+        var builder = new PdfDocumentBuilder();
+        builder.AddPage(PageSize.A4);
+        builder.DocumentInformation.Keywords = "one, two";
+        var path = Path.Combine(Path.GetTempPath(), $"folio-{Guid.NewGuid():N}.pdf");
+        File.WriteAllBytes(path, builder.Build());
+        try { Assert.Equal("one, two", Ebooks.ReadMetadata(path).Tags); }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Chinese_text_uses_the_character_maps()
     {
         using var book = new PdfBook(Path.Combine(AppContext.BaseDirectory, "Samples", "chinese.pdf"));

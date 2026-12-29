@@ -126,17 +126,17 @@ public static class Ebooks
         throw new BookException($"The converter for this file failed: {error}");
     }
 
-    /// <summary>(title, author) without parsing the whole book; (null, null) when unreadable.</summary>
-    public static (string? Title, string? Author) ReadMetadata(string path)
+    /// <summary>(title, author, tags) without parsing the whole book; (null, null, "") when unreadable.</summary>
+    public static (string? Title, string? Author, string Tags) ReadMetadata(string path)
     {
         try
         {
-            if (Find(path)?.Meta?.Invoke(path) is not { } meta) return (null, null);
-            return (Clean(meta.Title), Clean(meta.Creator));
+            if (Find(path)?.Meta?.Invoke(path) is not { } meta) return (null, null, "");
+            return (Clean(meta.Title), Clean(meta.Creator), Data.Tags.FromFile(meta.Tags));
         }
         catch (Exception)
         {
-            return (null, null);
+            return (null, null, "");
         }
     }
 

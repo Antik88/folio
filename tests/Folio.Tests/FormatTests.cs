@@ -21,7 +21,7 @@ public sealed class FormatTests : IDisposable
         }
         Add("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>""");
         Add("OEBPS/content.opf", """
-            <package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+            <package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title><dc:subject>Fantasy fiction</dc:subject><dc:subject>A &amp; B</dc:subject></metadata>
             <manifest><item id="c" href="ch 1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>
             """);
         Add("OEBPS/ch 1.xhtml", "<html><body><p>text</p></body></html>");
@@ -30,6 +30,18 @@ public sealed class FormatTests : IDisposable
             <enc:EncryptedData><enc:CipherData><enc:CipherReference URI="{encryption}"/></enc:CipherData></enc:EncryptedData></encryption>
             """);
         return path;
+    }
+
+    [Fact]
+    public void Tags_come_from_the_file()
+    {
+        Assert.Equal("Fantasy fiction, A & B", Ebooks.ReadMetadata(Epub(null)).Tags);
+
+        var fb2 = Path.Combine(_dir, "t.fb2");
+        File.WriteAllText(fb2, "<FictionBook><description><title-info><genre>sf_fantasy</genre><genre>prose</genre><book-title>T</book-title><keywords>cats, dogs</keywords></title-info></description><body/></FictionBook>");
+        Assert.Equal("sf fantasy, prose, cats, dogs", Ebooks.ReadMetadata(fb2).Tags);
+
+        Assert.Equal("", Ebooks.ReadMetadata(Path.Combine(_dir, "missing.epub")).Tags);
     }
 
     [Theory]

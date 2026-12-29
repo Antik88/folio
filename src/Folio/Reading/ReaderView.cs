@@ -547,8 +547,13 @@ public sealed class ReaderView
             _cfg.Remember(Config.ReaderFile, nameof(ReaderSettings.ShowProgressIndicator), _set.ShowProgressIndicator = _showProgress = !_showProgress);
         else if (_km.Is("TTSToggle", k))
         {
-            _speaker ??= Speaker.Create(_set, _book.Meta.Language);
-            if (_speaker == null) return _win.Text("Text to speech", "No TTS engine found.\n\nWindows uses its built-in voices; elsewhere install espeak-ng, mimic, pico2wave, or gtts-cli with mpv.", ["TTSToggle"]);
+            try { _speaker ??= Program.WithAddOn(_term, _scr, _cfg, () => Speaker.Create(_set, _book.Meta.Language)); }
+            catch (BookException e)
+            {
+                _status = " " + e.Message.ReplaceLineEndings(" ") + " ";
+                return null;
+            }
+            if (_speaker == null) return _win.Text("Text to speech", "No TTS engine found.\n\nWindows uses its built-in voices; elsewhere install espeak-ng, mimic or pico2wave, or run: folio --get gtts", ["TTSToggle"]);
             _speaking = true;
         }
         else if (_km.Is("DoubleSpreadToggle", k))

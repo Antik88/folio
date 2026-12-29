@@ -4,8 +4,10 @@
   </Folder>
   <Folder Name="/src/AddOns/">
     <Project Path="src/AddOns/Docs/Folio.Docs.csproj" />
+    <Project Path="src/AddOns/Gtts/Folio.Gtts.csproj" />
     <Project Path="src/AddOns/Images/Folio.Images.csproj" />
     <Project Path="src/AddOns/Markdown/Folio.Markdown.csproj" />
+    <Project Path="src/AddOns/Opds/Folio.Opds.csproj" />
     <Project Path="src/AddOns/Pdf/Folio.Pdf.csproj" />
     <Project Path="src/AddOns/Web/Folio.Web.csproj" />
   </Folder>

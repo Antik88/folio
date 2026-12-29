@@ -70,41 +70,6 @@ public class ReaderTests
         Assert.Null(External.ImageExtension("BM & start calc.exe & rem padding"u8));
     }
 
-    [Fact]
-    public void Google_speech_goes_to_mpv_and_a_failure_is_an_error()
-    {
-        if (!OperatingSystem.IsWindows()) return; // the two programs are batch files here
-        var dir = Directory.CreateTempSubdirectory("folio-tts").FullName;
-        var path = Environment.GetEnvironmentVariable("PATH");
-        try
-        {
-            File.WriteAllText(Path.Combine(dir, "gtts-cli.cmd"), "@echo %*>\"%~dp0args.txt\"\r\n@findstr \"^\"");
-            File.WriteAllText(Path.Combine(dir, "mpv.cmd"), "@findstr \"^\">\"%~dp0played.txt\"");
-            Environment.SetEnvironmentVariable("PATH", dir + Path.PathSeparator + path);
-            var speaker = Speaker.Create(new() { PreferredTTSEngine = "gtts-mpv" }, "be-BY")!;
-            Assert.Equal("gtts-mpv", speaker.Name);
-            Speak("Größe, Кит\n");
-            Assert.Equal("Größe, Кит", File.ReadAllText(Path.Combine(dir, "played.txt")).Trim());
-            Assert.Equal("-l ru -", File.ReadAllText(Path.Combine(dir, "args.txt")).Trim());
-
-            File.WriteAllText(Path.Combine(dir, "gtts-cli.cmd"), "@echo Error: no network>&2\r\n@exit /b 1");
-            Speak("\n. \n"); // nothing to say, so gtts-cli does not start
-            Assert.Equal("Error: no network", Assert.Throws<IOException>(() => Speak(new string('a', 100_000))).Message); // too long for the pipe, so the write fails too
-
-            void Speak(string text)
-            {
-                speaker.Speak(text);
-                try { Assert.True(SpinWait.SpinUntil(() => speaker.IsDone, 20_000)); }
-                finally { speaker.Stop(); speaker.Cleanup(); }
-            }
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("PATH", path);
-            Directory.Delete(dir, true);
-        }
-    }
-
     [Theory]
     [InlineData("be", "be")]
     [InlineData("de-DE", "de")]

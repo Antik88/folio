@@ -8,6 +8,7 @@
 //   folio-md.br        Markdown, with Markdig
 //   folio-docs.br      DOCX, DOC and TXT
 //   folio-opds.br      online catalogs
+//   folio-gtts.br      the voices of Google
 //   folio-pdf.br       PDF, with PdfPig without the character maps for Chinese, Japanese and Korean, which are half of its size
 //   folio-asian-pdf.br PDF, with all of PdfPig
 #:package Mono.Cecil@0.11.6
@@ -21,8 +22,8 @@ using Mono.Cecil;
 var (output, illink, folio) = (args[0], args[1], args[2]);
 var addOns = Path.Combine("..", "src", "AddOns");
 string Built(string addOn, string library) => Path.GetFullPath(Path.Combine(addOns, addOn, "bin", args[4], "net10.0", library + ".dll"));
-string pictures = Built("Images", "Folio.Images"), web = Built("Web", "Folio.Web"), docs = Built("Docs", "Folio.Docs"), opds = Built("Opds", "Folio.Opds"), pdfReader = Built("Pdf", "Folio.Pdf"), markdownReader = Built("Markdown", "Folio.Markdown");
-List<string> readers = [pictures, web, docs, opds, pdfReader, markdownReader];
+string pictures = Built("Images", "Folio.Images"), web = Built("Web", "Folio.Web"), docs = Built("Docs", "Folio.Docs"), opds = Built("Opds", "Folio.Opds"), gtts = Built("Gtts", "Folio.Gtts"), pdfReader = Built("Pdf", "Folio.Pdf"), markdownReader = Built("Markdown", "Folio.Markdown");
+List<string> readers = [pictures, web, docs, opds, gtts, pdfReader, markdownReader];
 var references = File.ReadAllLines(args[3]).Where(r => r != "")
     .Concat(Directory.GetFiles(Path.GetDirectoryName(pdfReader)!, "UglyToad.*.dll")).Append(Built("Markdown", "Markdig")).Append(Built("Images", "SixLabors.ImageSharp")).ToList();
 var images = Libraries("SixLabors.ImageSharp");
@@ -75,6 +76,7 @@ Pack("folio-images.br", [pictures, .. images.Select(Trimmed)]);
 Pack("folio-web.br", [web]);
 Pack("folio-docs.br", [docs]);
 Pack("folio-opds.br", [opds]);
+Pack("folio-gtts.br", [gtts]);
 Pack("folio-md.br", [markdownReader, .. markdown.Select(Trimmed)]);
 Pack("folio-pdf.br", [pdfReader, .. pdf.Select(Trimmed)]);
 Pack("folio-asian-pdf.br", [pdfReader, .. pdf.Select(p => p == fonts ? completeFonts : p)]);

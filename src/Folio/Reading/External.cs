@@ -170,6 +170,14 @@ public static class External
     }
 }
 
+/// <summary>The add-on gtts: the voices of Google.</summary>
+public interface ISpeech
+{
+    /// <param name="args">TTSEngineArgs; a language code in it replaces the language of the book.</param>
+    /// <param name="language">Two letters, or nothing.</param>
+    Speaker Create(List<string> args, string language);
+}
+
 /// <summary>Text to speech: one page at a time, stoppable.</summary>
 public abstract class Speaker
 {
@@ -223,6 +231,7 @@ public abstract class Speaker
     }
 
     /// <param name="s">Preferred engine and its arguments.</param>
+    /// <exception cref="BookException">The user prefers the voices of Google, but the add-on is not there.</exception>
     /// <param name="language">The book's language tag ("be", "de-DE"), used to pick a voice.</param>
     public static Speaker? Create(ReaderSettings s, string? language = null)
     {
@@ -233,8 +242,9 @@ public abstract class Speaker
             () => External.Which("espeak") != null ? new EspeakSpeaker("espeak", s.TTSEngineArgs) : null,
             () => External.Which("mimic") != null ? new ArgSpeaker("mimic", ["-t"], s.TTSEngineArgs) : null,
             () => External.Which("pico2wave") != null && External.Which("play") != null ? new PicoSpeaker(s.TTSEngineArgs) : null,
-            () => External.Which("gtts-cli") is { } gtts && External.Which("mpv") is { } mpv ? new GttsSpeaker(gtts, mpv, s.TTSEngineArgs, TwoLetter(language)) : null,
         };
+        ISpeech Google() => Libraries.AddOn<ISpeech>("gtts");
+        if (s.PreferredTTSEngine is "gtts" or "gtts-mpv") return Google().Create(s.TTSEngineArgs, TwoLetter(language)); // epy has the second name
         if (!string.IsNullOrEmpty(s.PreferredTTSEngine))
         {
             foreach (var f in all)
@@ -242,7 +252,8 @@ public abstract class Speaker
         }
         foreach (var f in all)
             if (f() is { } sp) return sp;
-        return null;
+        try { return Google().Create(s.TTSEngineArgs, TwoLetter(language)); }
+        catch (BookException) { return null; }
     }
 }
 
@@ -291,77 +302,6 @@ sealed class ArgSpeaker(string cmd, string[] before, List<string> args) : Speake
         foreach (var a in before) psi.ArgumentList.Add(a);
         psi.ArgumentList.Add(text);
         Proc = Process.Start(psi);
-    }
-}
-
-/// <summary>Google's voices: gtts-cli downloads the speech, and mpv plays it while it arrives.</summary>
-sealed class GttsSpeaker(string gtts, string mpv, List<string> args, string language) : Speaker
-{
-    Process? _gtts;
-    Task _playing = Task.CompletedTask;
-    public override string Name => "gtts-mpv";
-
-    /// <summary>Throws if a program failed: without a network the page would be "done" at once, and folio would turn all pages.</summary>
-    public override bool IsDone
-    {
-        get
-        {
-            if (!_playing.IsCompleted) return false;
-            _playing.GetAwaiter().GetResult();
-            return true;
-        }
-    }
-
-    public override void Speak(string text)
-    {
-        _playing = Task.CompletedTask;
-        if (!text.Any(char.IsLetterOrDigit)) return; // gtts-cli fails on a page with only a picture
-        bool chosen = language == "" || args.Any(a => a.StartsWith("-l") || a.StartsWith("--lang"));
-        var download = Start(gtts, [.. chosen ? args : ["-l", language == "be" ? "ru" : language, .. args], "-"]); // Google has no Belarusian voice
-        _gtts = download;
-        var player = Proc = Start(mpv, ["--no-terminal", "--no-video", "-"]);
-        _playing = Task.Run(async () =>
-        {
-            var error = download.StandardError.ReadToEndAsync();
-            _ = player.StandardOutput.ReadToEndAsync();
-            _ = player.StandardError.ReadToEndAsync();
-            try
-            {
-                await download.StandardInput.WriteAsync(text);
-                download.StandardInput.Close();
-            }
-            catch (IOException) { } // it stopped before it read the text: its own error comes below
-            await download.StandardOutput.BaseStream.CopyToAsync(player.StandardInput.BaseStream);
-            player.StandardInput.Close();
-            await player.WaitForExitAsync();
-            await download.WaitForExitAsync();
-            if (download.ExitCode != 0) throw new IOException((await error).Trim().Split('\n')[^1]);
-            if (player.ExitCode != 0) throw new IOException($"mpv: exit code {player.ExitCode}");
-        });
-    }
-
-    static Process Start(string exe, IEnumerable<string> args)
-    {
-        var psi = new ProcessStartInfo(exe, args)
-        {
-            UseShellExecute = false, CreateNoWindow = true, StandardInputEncoding = new System.Text.UTF8Encoding(false),
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-        };
-        psi.Environment["PYTHONUTF8"] = "1"; // gtts-cli reads its input in the code page of Windows without this
-        return Process.Start(psi)!;
-    }
-
-    public override void Stop()
-    {
-        base.Stop();
-        try { _gtts?.Kill(entireProcessTree: true); } catch (Exception) { }
-    }
-
-    public override void Cleanup()
-    {
-        base.Cleanup();
-        _gtts?.Dispose();
-        _gtts = null;
     }
 }
 

@@ -1,9 +1,9 @@
-// Makes the libraries of folio small for the package. Folio.csproj runs it on publish and pack:
+// Makes folio and the libraries of its add-ons small. Folio.csproj runs it on publish and pack:
 //   dotnet run --file pack.cs -- OUT ILLINK FOLIO.DLL REFERENCES (a file with one path per line) CONFIGURATION
-// It removes the code that folio does not use, and puts the rest into OUT/*.br, which Libraries.cs opens. In the package:
-//   images.br          ImageSharp
-//   database.br        the SQLite libraries
-// Not in the package, folio --get downloads them from the release:
+// It removes the code that folio does not use, and puts the rest into OUT/*.br. In the package:
+//   folio.br           folio, which src/Launcher opens
+// Not in the package, folio --get downloads them from the release, and Libraries.cs opens them:
+//   folio-images.br    covers and pictures, with ImageSharp
 //   folio-web.br       web pages and HTML
 //   folio-md.br        Markdown, with Markdig
 //   folio-docs.br      DOCX, DOC and TXT
@@ -19,15 +19,14 @@ using Mono.Cecil;
 var (output, illink, folio) = (args[0], args[1], args[2]);
 var addOns = Path.Combine("..", "src", "AddOns");
 string Built(string addOn, string library) => Path.GetFullPath(Path.Combine(addOns, addOn, "bin", args[4], "net10.0", library + ".dll"));
-string web = Built("Web", "Folio.Web"), docs = Built("Docs", "Folio.Docs"), pdfReader = Built("Pdf", "Folio.Pdf"), markdownReader = Built("Markdown", "Folio.Markdown");
-List<string> readers = [web, docs, pdfReader, markdownReader];
+string pictures = Built("Images", "Folio.Images"), web = Built("Web", "Folio.Web"), docs = Built("Docs", "Folio.Docs"), pdfReader = Built("Pdf", "Folio.Pdf"), markdownReader = Built("Markdown", "Folio.Markdown");
+List<string> readers = [pictures, web, docs, pdfReader, markdownReader];
 var references = File.ReadAllLines(args[3]).Where(r => r != "")
-    .Concat(Directory.GetFiles(Path.GetDirectoryName(pdfReader)!, "UglyToad.*.dll")).Append(Built("Markdown", "Markdig")).ToList();
+    .Concat(Directory.GetFiles(Path.GetDirectoryName(pdfReader)!, "UglyToad.*.dll")).Append(Built("Markdown", "Markdig")).Append(Built("Images", "SixLabors.ImageSharp")).ToList();
 var images = Libraries("SixLabors.ImageSharp");
 var pdf = Libraries("UglyToad.PdfPig");
 var markdown = Libraries("Markdig");
-List<string> database = [.. Libraries("Microsoft.Data.Sqlite"), .. Libraries("SQLitePCLRaw")];
-List<string> all = [.. images, .. pdf, .. markdown, .. database];
+List<string> all = [.. images, .. pdf, .. markdown];
 var trimmed = Path.Combine(output, "trimmed");
 if (Directory.Exists(trimmed)) Directory.Delete(trimmed, true);
 Directory.CreateDirectory(trimmed);
@@ -41,7 +40,7 @@ File.WriteAllText(substitutions, $"""
         {string.Join("\n    ", maps.Select(m => $"<resource name=\"{m}\" action=\"remove\" />"))}
       </assembly>
       <assembly fullname="SixLabors.ImageSharp">
-        <!-- the default configuration needs every image format; folio has its own configuration (RgbImage) -->
+        <!-- the default configuration needs every image format; the add-on has its own configuration -->
         <type fullname="SixLabors.ImageSharp.Configuration">
           <method signature="SixLabors.ImageSharp.Configuration CreateDefaultInstance()" body="stub" />
         </type>
@@ -49,19 +48,7 @@ File.WriteAllText(substitutions, $"""
     </linker>
     """);
 
-// folio does not use this method, but its tests do, and they must run with the trimmed library
-var keep = Path.Combine(output, "keep.xml");
-File.WriteAllText(keep, """
-    <linker>
-      <assembly fullname="Microsoft.Data.Sqlite">
-        <type fullname="Microsoft.Data.Sqlite.SqliteConnection" preserve="nothing">
-          <method name="ClearAllPools" />
-        </type>
-      </assembly>
-    </linker>
-    """);
-
-List<string> options = [illink, "-a", folio, "all", "-x", keep, "-out", trimmed, "--substitutions", substitutions, "--trim-mode", "skip", "--action", "skip", "--action", "copy", "folio", "--nowarn", "IL2026;IL2072;IL2104;IL2121"];
+List<string> options = [illink, "-a", folio, "all", "-out", trimmed, "--substitutions", substitutions, "--trim-mode", "skip", "--action", "skip", "--action", "copy", "folio", "--nowarn", "IL2026;IL2072;IL2104;IL2121"];
 foreach (var r in readers) options.AddRange(["-a", r, "all", "--action", "copy", Path.GetFileNameWithoutExtension(r)]);
 foreach (var r in references) options.AddRange(["-reference", r]);
 foreach (var l in all) options.AddRange(["--action", "link", Path.GetFileNameWithoutExtension(l)]);
@@ -71,10 +58,11 @@ using (var linker = Process.Start("dotnet", options))
     if (linker.ExitCode != 0) throw new Exception("illink failed");
 }
 foreach (var other in Directory.GetFiles(trimmed).Where(f => !all.Any(l => Path.GetFileName(l) == Path.GetFileName(f)))) File.Delete(other);
-foreach (var l in all.Select(Trimmed).Where(File.Exists)) Strip(l);
+File.Copy(folio, Trimmed(folio));
+foreach (var l in all.Append(folio).Select(Trimmed).Where(File.Exists)) Strip(l);
 
-Pack("images.br", images.Select(Trimmed));
-Pack("database.br", database.Select(Trimmed));
+File.WriteAllBytes(Path.Combine(output, "folio.br"), Compress("folio.br", File.ReadAllBytes(Trimmed(folio))));
+Pack("folio-images.br", [pictures, .. images.Select(Trimmed)]);
 Pack("folio-web.br", [web]);
 Pack("folio-docs.br", [docs]);
 Pack("folio-md.br", [markdownReader, .. markdown.Select(Trimmed)]);
@@ -142,9 +130,14 @@ void Pack(string name, IEnumerable<string> libraries)
             writer.Write(bytes.Length);
             writer.Write(bytes);
         }
+    File.WriteAllBytes(Path.Combine(output, name), Compress(name, data.ToArray()));
+}
+
+static byte[] Compress(string name, byte[] data)
+{
     // the largest window finds what the libraries and maps have in common
-    var packed = new byte[BrotliEncoder.GetMaxCompressedLength((int)data.Length)];
-    if (!BrotliEncoder.TryCompress(data.GetBuffer().AsSpan(0, (int)data.Length), packed, out int size, 11, 24)) throw new Exception("could not pack " + name);
-    File.WriteAllBytes(Path.Combine(output, name), packed[..size]);
+    var packed = new byte[BrotliEncoder.GetMaxCompressedLength(data.Length)];
+    if (!BrotliEncoder.TryCompress(data, packed, out int size, 11, 24)) throw new Exception("could not pack " + name);
     Console.WriteLine($"{name}: {size / 1000} KB");
+    return packed[..size];
 }

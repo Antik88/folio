@@ -18,7 +18,7 @@ folio --tracker       print the reading tracker
 folio --export FILE   write all reading sessions to a CSV file
 folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
-folio --get all       install the add-ons for more formats (see Add-ons)
+folio --get all       install the add-ons for pictures and more formats (see Add-ons)
 folio --get           list the add-ons
 folio --upgrade       install the latest version
 ```
@@ -28,10 +28,11 @@ Other types work through a converter, see [Converters](#converters-other-file-ty
 
 ### Add-ons
 
-The package has only the ebook formats, so it stays small (0.5 MB). The other formats are add-ons:
+The package has only the ebook formats, so it stays small (0.13 MB). Pictures and the other formats are add-ons:
 
 | Add-on | Formats | Download |
 | --- | --- | --- |
+| `images` | covers in the library, and pictures in the text of a book | 0.3 MB |
 | `web` | web pages, HTML files | 11 KB |
 | `pdf` | PDF | 0.4 MB |
 | `asian-pdf` | PDF, also in Chinese, Japanese and Korean. It contains `pdf`, so you do not need both | 1.1 MB |
@@ -42,6 +43,7 @@ The package has only the ebook formats, so it stays small (0.5 MB). The other fo
 folio asks if it should download it. The files are in `~/.folio/addons`, and you can delete them there.
 
 An add-on fits only its version of folio. After an upgrade, folio downloads the new version of an add-on when a file needs it.
+Before 0.12 the images were in the package. If folio already has covers, it downloads `images` by itself.
 
 * **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and
   running titles. Columns, headings and lists are a guess, so a complex layout or a table can look wrong. The table of
@@ -103,8 +105,9 @@ Or a self-contained exe that does not need .NET installed:
 Increase `<Version>` in `Folio.csproj` and push it to `main`. GitHub Actions runs the tests, builds the package and
 publishes it as a release (`.github/workflows/release.yml`), with the add-ons for `folio --get`. A version that already has a release is skipped.
 
-`dotnet pack` runs `build/pack.cs`, which removes unused code from the libraries, and compresses them and the add-ons. The
-workflow runs the tests again with these libraries.
+`dotnet pack` runs `build/pack.cs`, which compresses folio, and removes unused code from the libraries of the add-ons. The package
+starts `src/Launcher`, which opens the compressed folio. The workflow runs the tests again with these files, and it stops if the
+package is not smaller than `epy-reader`.
 
 ## Moving from epy / epyl
 
@@ -166,7 +169,7 @@ A book opens at its `total`. A finished book opens at the last position, so you 
 
 ## Covers
 
-The details panel shows the cover with `▀` half blocks in 24-bit color (two pixels
+Covers need the add-on `images` (`folio --get images`). The details panel shows the cover with `▀` half blocks in 24-bit color (two pixels
 per character), so no graphics protocols are necessary: it works in Windows Terminal,
 conhost, Alacritty, and inside tmux/psmux. Folio extracts covers from the file in the background
 and caches them in `~/.folio/covers`. Books without a cover get a "cloth binding" with the title.
@@ -398,6 +401,7 @@ src/Folio/
   Reading/              reader, windows (contents, bookmarks, help), other programs (commands, converters, dictionary, images, TTS)
   Browser/              library, covers, tracker window, settings page
   Data/                 SQLite storage, config files, tracker, import from epy
-  Libraries.cs          loads the compressed libraries and the add-ons, folio --get
-src/AddOns/             Web, Pdf, Markdown and Docs: one project for each add-on
+  Libraries.cs          loads the add-ons, folio --get
+src/Launcher/           what the package starts: it opens the compressed folio
+src/AddOns/             Images, Web, Pdf, Markdown and Docs: one project for each add-on
 ```

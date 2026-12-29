@@ -1,5 +1,5 @@
 using Folio.Data;
-using Microsoft.Data.Sqlite;
+using SqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace Folio.Tests;
 
@@ -290,6 +290,27 @@ public sealed class LibraryTests : IDisposable
         }
         Assert.Equal(1024, Pragma(file, "page_size"));
         Assert.True(new FileInfo(file).Length < before / 2, $"{before} -> {new FileInfo(file).Length}");
+    }
+
+    [Fact]
+    public void Values_come_back_from_sqlite_as_they_were()
+    {
+        using var db = new Sqlite(Path.Combine(_dir, "values.db"));
+        Assert.Equal(2, db.Exec("CREATE TABLE t (a, b); INSERT INTO t VALUES ($a, 1), ($a, 2); -- end", ("$a", "")));
+        foreach (var value in new object?[] { null, "", "Книга 'x' 📖\0end", long.MinValue, 0.1 })
+        {
+            Assert.Equal(2, db.Exec("UPDATE t SET a=$v", ("$v", value)));
+            using var rows = db.Query("SELECT a FROM t WHERE b=$b", ("$b", 2));
+            Assert.True(rows.Read());
+            Assert.Equal(value, rows.GetValue(0));
+            Assert.Equal(value == null, rows.IsNull(0));
+            Assert.False(rows.Read());
+        }
+        Assert.Equal(1, Assert.Throws<SqliteException>(() => db.Exec("SELECT nothing")).Code);
+        db.Exec("CREATE UNIQUE INDEX i ON t (b)");
+        Assert.Equal(19, Assert.Throws<SqliteException>(() => db.Exec("INSERT INTO t VALUES (1, 2)")).Code);
+        using (var rows = db.Query("SELECT NULL")) { rows.Read(); Assert.Throws<InvalidOperationException>(() => rows.GetDouble(0)); }
+        Assert.Throws<InvalidOperationException>(() => db.Query("SELECT $missing"));
     }
 
     /// <summary>The last number that the statements return.</summary>

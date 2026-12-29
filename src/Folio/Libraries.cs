@@ -7,15 +7,15 @@ using Folio.Formats;
 namespace Folio;
 
 /// <summary>
-/// The package has the libraries in compressed files (made by build/pack.cs), which are opened when folio first needs them.
-/// The readers for some formats are add-ons: compressed files that <c>folio --get</c> downloads from the release of this version.
-/// In a normal build the libraries and the add-ons are ordinary files next to folio.
+/// Libraries and the readers for some formats are add-ons: compressed files (made by build/pack.cs) that <c>folio --get</c> downloads from the
+/// release of this version. In a normal build the add-ons are ordinary files next to folio.
 /// </summary>
 public static class Libraries
 {
     /// <summary>The add-on asian-pdf contains everything of pdf, so it comes first and folio does not need both.</summary>
     static readonly (string Name, string Library, string Reads)[] AddOns =
     [
+        ("images", "Folio.Images", "covers, and pictures in the text"),
         ("web", "Folio.Web", "web pages, HTML files"),
         ("asian-pdf", "Folio.Pdf", "PDF, also in Chinese, Japanese and Korean"),
         ("pdf", "Folio.Pdf", "PDF"),
@@ -38,16 +38,7 @@ public static class Libraries
         {
             if (Loaded.TryGetValue(name.Name!, out var known)) return known;
             var built = NextToFolio(name.Name + ".dll");
-            if (File.Exists(built)) return context.LoadFromAssemblyPath(built);
-            var pack = name.Name switch
-            {
-                "SixLabors.ImageSharp" => NextToFolio("images.br"),
-                "Microsoft.Data.Sqlite" or "SQLitePCLRaw.core" or "SQLitePCLRaw.provider.sqlite3" => NextToFolio("database.br"),
-                _ => null,
-            };
-            if (!File.Exists(pack)) return null;
-            Load(pack);
-            return Loaded.GetValueOrDefault(name.Name!);
+            return File.Exists(built) ? context.LoadFromAssemblyPath(built) : null;
         }
     };
 
@@ -83,8 +74,10 @@ public static class Libraries
         return files;
     }
 
-    /// <summary>The reader in an add-on. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
-    public static IAddOn AddOn(string addOn)
+    /// <summary>The class Folio.AddOn in an add-on: an IAddOn, or an IImages for images. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
+    public static IAddOn AddOn(string addOn) => AddOn<IAddOn>(addOn);
+
+    public static T AddOn<T>(string addOn)
     {
         lock (Loaded)
         {
@@ -101,14 +94,20 @@ public static class Libraries
                     NoAsianPdf = found == "pdf";
                 }
             }
-            return (IAddOn)Activator.CreateInstance(Loaded[library].GetType("Folio.AddOn")!)!;
+            return (T)Activator.CreateInstance(Loaded[library].GetType("Folio.AddOn")!)!;
         }
     }
+
+    /// <summary>Before 0.12 the package had the images, so who has covers had them.</summary>
+    static bool Had(string addOn) => Old(addOn).Count > 0
+        || (addOn == "images" && Directory.Exists(AppPaths.Covers) && Directory.EnumerateFiles(AppPaths.Covers, "*.thumb").Any());
+
+    public static bool HasImages => File.Exists(NextToFolio("Folio.Images.dll")) || Has("images") || Had("images");
 
     /// <summary>After an upgrade of folio: the user has this add-on for the old version, so get the new one. One try, because there may be no network.</summary>
     static bool Renew(string addOn)
     {
-        if (Old(addOn).Count == 0 || !Renewed.Add(addOn)) return false;
+        if (!Had(addOn) || !Renewed.Add(addOn)) return false;
         try { Download(addOn); }
         catch (BookException) { return false; }
         return true;

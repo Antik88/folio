@@ -31,6 +31,7 @@ public sealed class AddOnTests : IDisposable
     [Fact]
     public void Get_all_installs_every_add_on_and_replaces_the_old_ones()
     {
+        Pack("images", "Folio.Images");
         Pack("web", "Folio.Web");
         Pack("asian-pdf", "Folio.Pdf"); // it contains pdf, so all does not need pdf
         Pack("md", "Folio.Markdown");
@@ -44,12 +45,12 @@ public sealed class AddOnTests : IDisposable
         var (code, output) = Folio("--get", "all", "--from", _dir);
         Assert.Equal(1, code);
         Assert.Contains("docs: the file is damaged", output);
-        Assert.Equal(["asian-pdf", "docs-0.0.1.br", "md", "web"], Names());
+        Assert.Equal(["asian-pdf", "docs-0.0.1.br", "images", "md", "web"], Names());
         Assert.False(File.Exists(Path.Combine(_dir, "pdf-asian-0.1.16.0.br")));
 
         Pack("docs", "Folio.Docs");
         Assert.Equal(0, Folio("--get", "all", "--from", _dir).Code);
-        Assert.Equal(["asian-pdf", "docs", "md", "web"], Names());
+        Assert.Equal(["asian-pdf", "docs", "images", "md", "web"], Names());
         Assert.Contains("pdf: already installed", Folio("--get", "pdf").Output);
         Assert.Equal(1, Folio("--get", "nothing").Code);
     }

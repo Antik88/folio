@@ -40,8 +40,12 @@ jobs:
         run: dotnet test tests/Folio.Tests -c Release
       - name: Pack
         if: steps.version.outputs.new
-        run: dotnet pack src/Folio -c Release -o nupkg
-      # the tests again, with the trimmed libraries of the package (PdfTests needs parts that are not in it)
+        run: |
+          dotnet pack src/Folio -c Release -o nupkg
+          size=$(stat -c %s nupkg/*.nupkg)
+          echo "$size bytes"
+          [ "$size" -lt 142639 ] || { echo 'the package must stay smaller than epy-reader (142639 bytes)'; exit 1; }
+      # the tests again, with folio and the libraries as they are in the package and the add-ons (PdfTests needs parts that are not in it)
       - name: Test the package
         if: steps.version.outputs.new
         run: |

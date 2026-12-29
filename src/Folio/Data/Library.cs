@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
 using Folio.Formats;
-using Microsoft.Data.Sqlite;
 
 namespace Folio.Data;
 
@@ -72,27 +70,12 @@ public sealed record SessionRow(DateTime Started, double Seconds, double? Progre
 public sealed class Library : IDisposable
 {
     public int MinSessionSeconds { get; set; } = 5;
-    readonly SqliteConnection _db;
+    readonly Sqlite _db;
     public double FinishedThreshold { get; set; } = 0.99;
-
-    /// <summary>
-    /// SQLite comes from the operating system, so the package does not carry it.
-    /// The one in Windows has no 'localtime' (it gives NULL): use <see cref="Now"/> in SQL parameters.
-    /// </summary>
-    static Library()
-    {
-        NativeLibrary.SetDllImportResolver(typeof(SQLitePCL.SQLite3Provider_sqlite3).Assembly, (name, _, _) =>
-            name != "sqlite3" ? 0 : NativeLibrary.Load(
-                OperatingSystem.IsWindows() ? "winsqlite3.dll"
-                : OperatingSystem.IsMacOS() ? "/usr/lib/libsqlite3.dylib"
-                : "libsqlite3.so.0"));
-        SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
-    }
 
     public Library(string? file = null)
     {
-        _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file ?? AppPaths.Database, Pooling = false }.ToString());
-        _db.Open();
+        _db = new Sqlite(file ?? AppPaths.Database);
         SmallPages();
         Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
         Exec("""
@@ -159,39 +142,20 @@ public sealed class Library : IDisposable
         if (Scalar<long>("PRAGMA page_size") == size) return;
         try
         {
-            _db.DefaultTimeout = 1; // seconds
+            _db.SetTimeout(1);
             Exec($"PRAGMA journal_mode=DELETE; PRAGMA page_size={size}; VACUUM;");
         }
         catch (SqliteException) { } // another folio has the file open, or the disk is full: the file stays as it is, try the next time
-        finally { _db.DefaultTimeout = 30; }
+        finally { _db.SetTimeout(30); }
     }
 
     // ------------------------------------------------------------- helpers
-    void Exec(string sql, params (string, object?)[] args)
-    {
-        using var cmd = Cmd(sql, args);
-        cmd.ExecuteNonQuery();
-    }
-
-    int ExecCount(string sql, params (string, object?)[] args)
-    {
-        using var cmd = Cmd(sql, args);
-        return cmd.ExecuteNonQuery();
-    }
-
-    SqliteCommand Cmd(string sql, params (string, object?)[] args)
-    {
-        var cmd = _db.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        return cmd;
-    }
+    int Exec(string sql, params (string, object?)[] args) => _db.Exec(sql, args);
 
     T? Scalar<T>(string sql, params (string, object?)[] args)
     {
-        using var cmd = Cmd(sql, args);
-        var v = cmd.ExecuteScalar();
-        return v is null or DBNull ? default : (T)Convert.ChangeType(v, Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T), CultureInfo.InvariantCulture);
+        using var rd = _db.Query(sql, args);
+        return !rd.Read() || rd.GetValue(0) is not { } v ? default : (T)Convert.ChangeType(v, Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T), CultureInfo.InvariantCulture);
     }
 
     public static string Now() => DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
@@ -203,8 +167,8 @@ public sealed class Library : IDisposable
         return DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var d) ? d : null;
     }
 
-    static double? Dbl(object v) => v is DBNull ? null : Convert.ToDouble(v, CultureInfo.InvariantCulture);
-    static string? Str(object v) => v is DBNull ? null : (string)v;
+    static double? Dbl(object? v) => v is null ? null : Convert.ToDouble(v, CultureInfo.InvariantCulture);
+    static string? Str(object? v) => (string?)v;
 
     public static string PathKey(string path)
     {
@@ -235,8 +199,7 @@ public sealed class Library : IDisposable
     public List<string> Folders()
     {
         var r = new List<string>();
-        using var cmd = Cmd("SELECT path FROM folders ORDER BY path");
-        using var rd = cmd.ExecuteReader();
+        using var rd = _db.Query("SELECT path FROM folders ORDER BY path");
         while (rd.Read()) r.Add(rd.GetString(0));
         return r;
     }
@@ -253,7 +216,7 @@ public sealed class Library : IDisposable
     public bool RemoveFolder(string folder)
     {
         folder = System.IO.Path.GetFullPath(ExpandHome(folder)).TrimEnd(System.IO.Path.DirectorySeparatorChar);
-        return ExecCount("DELETE FROM folders WHERE path=$p COLLATE NOCASE", ("$p", folder)) > 0;
+        return Exec("DELETE FROM folders WHERE path=$p COLLATE NOCASE", ("$p", folder)) > 0;
     }
 
     public static string ExpandHome(string p) =>
@@ -290,11 +253,10 @@ public sealed class Library : IDisposable
 
     public bool NeedsMetadata(string path)
     {
-        using var cmd = Cmd("SELECT size, mtime, title FROM books WHERE key=$k", ("$k", PathKey(path)));
-        using var rd = cmd.ExecuteReader();
+        using var rd = _db.Query("SELECT size, mtime, title FROM books WHERE key=$k", ("$k", PathKey(path)));
         if (!rd.Read()) return true;
         var fi = new FileInfo(path);
-        double mtime = rd.IsDBNull(1) ? 0 : rd.GetDouble(1);
+        double mtime = rd.IsNull(1) ? 0 : rd.GetDouble(1);
         return rd.GetInt64(0) != fi.Length || Math.Abs(mtime - MTime(fi)) > 1;
     }
 
@@ -359,8 +321,7 @@ public sealed class Library : IDisposable
     {
         var stats = new Dictionary<string, (double total, int n, double sec, double letters)>();
         double allSec = 0, allLetters = 0;
-        using (var cmd = Cmd("SELECT key, seconds, (progress_end - COALESCE(progress_start, 0)) * letters FROM sessions LEFT JOIN books USING (key)"))
-        using (var rd = cmd.ExecuteReader())
+        using (var rd = _db.Query("SELECT key, seconds, (progress_end - COALESCE(progress_start, 0)) * letters FROM sessions LEFT JOIN books USING (key)"))
             while (rd.Read())
             {
                 var st = stats.TryGetValue(rd.GetString(0), out var s) ? s : default;
@@ -378,8 +339,7 @@ public sealed class Library : IDisposable
         double usual = allSec >= EnoughSeconds ? allLetters / allSec : DefaultSpeed;
 
         var result = new List<Book>();
-        using (var cmd = Cmd($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total, letters FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
-        using (var rd = cmd.ExecuteReader())
+        using (var rd = _db.Query($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total, letters FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
         {
             while (rd.Read())
             {
@@ -392,7 +352,7 @@ public sealed class Library : IDisposable
                     Path = path,
                     Title = Str(rd.GetValue(2)),
                     Author = Str(rd.GetValue(3)),
-                    Size = rd.IsDBNull(4) ? 0 : rd.GetInt64(4),
+                    Size = rd.IsNull(4) ? 0 : rd.GetInt64(4),
                     Added = ParseDt(rd.GetValue(5)),
                     StatusOverride = Str(rd.GetValue(6)),
                     FinishedAt = ParseDt(rd.GetValue(7)),
@@ -401,7 +361,7 @@ public sealed class Library : IDisposable
                     Total = Dbl(rd.GetValue(10)),
                     TimeSpent = st.total,
                     Sessions = st.n,
-                    Letters = rd.IsDBNull(11) ? null : rd.GetInt64(11),
+                    Letters = rd.IsNull(11) ? null : rd.GetInt64(11),
                     LettersPerSecond = st.sec >= EnoughSeconds ? st.letters / st.sec : usual,
                     Exists = Ebooks.IsUrl(path) || File.Exists(path),
                     FinishedThreshold = FinishedThreshold,
@@ -424,10 +384,9 @@ public sealed class Library : IDisposable
     // ------------------------------------------------------ reading state
     public ReadingState? GetReadingState(string key)
     {
-        using var cmd = Cmd("SELECT chapter, textwidth, row, rel_pctg FROM reading_states WHERE key=$k", ("$k", key));
-        using var rd = cmd.ExecuteReader();
+        using var rd = _db.Query("SELECT chapter, textwidth, row, rel_pctg FROM reading_states WHERE key=$k", ("$k", key));
         if (!rd.Read()) return null;
-        return new ReadingState(rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2), rd.IsDBNull(3) ? null : rd.GetDouble(3));
+        return new ReadingState(rd.GetInt32(0), rd.GetInt32(1), rd.GetInt32(2), rd.IsNull(3) ? null : rd.GetDouble(3));
     }
 
     public void SaveReadingState(string key, string path, ReadingState rs, double? progress, BookMeta meta, double? total = null, long? letters = null)
@@ -447,10 +406,9 @@ public sealed class Library : IDisposable
     public List<(string Name, ReadingState State)> Bookmarks(string key)
     {
         var r = new List<(string, ReadingState)>();
-        using var cmd = Cmd("SELECT name, chapter, textwidth, row, rel_pctg FROM bookmarks WHERE key=$k ORDER BY rowid", ("$k", key));
-        using var rd = cmd.ExecuteReader();
+        using var rd = _db.Query("SELECT name, chapter, textwidth, row, rel_pctg FROM bookmarks WHERE key=$k ORDER BY rowid", ("$k", key));
         while (rd.Read())
-            r.Add((rd.GetString(0), new ReadingState(rd.GetInt32(1), rd.GetInt32(2), rd.GetInt32(3), rd.IsDBNull(4) ? null : rd.GetDouble(4))));
+            r.Add((rd.GetString(0), new ReadingState(rd.GetInt32(1), rd.GetInt32(2), rd.GetInt32(3), rd.IsNull(4) ? null : rd.GetDouble(4))));
         return r;
     }
 
@@ -463,7 +421,7 @@ public sealed class Library : IDisposable
                 ("$k", key), ("$n", name), ("$c", rs.Chapter), ("$w", rs.TextWidth), ("$r", rs.Row), ("$p", rs.RelPctg));
             return true;
         }
-        catch (SqliteException e) when (e.SqliteErrorCode == 19)
+        catch (SqliteException e) when (e.Code == 19)
         {
             return false;
         }
@@ -499,8 +457,7 @@ public sealed class Library : IDisposable
     public List<SessionRow> SessionsFor(string key, int limit = 10)
     {
         var r = new List<SessionRow>();
-        using var cmd = Cmd("SELECT started, seconds, progress_start, progress_end FROM sessions WHERE key=$k ORDER BY started DESC LIMIT $l", ("$k", key), ("$l", limit));
-        using var rd = cmd.ExecuteReader();
+        using var rd = _db.Query("SELECT started, seconds, progress_start, progress_end FROM sessions WHERE key=$k ORDER BY started DESC LIMIT $l", ("$k", key), ("$l", limit));
         while (rd.Read())
             r.Add(new SessionRow(ParseDt(rd.GetValue(0)) ?? DateTime.MinValue, rd.GetDouble(1), Dbl(rd.GetValue(2)), Dbl(rd.GetValue(3))));
         return r;
@@ -514,11 +471,10 @@ public sealed class Library : IDisposable
         // the BOM makes Excel read Cyrillic titles and umlauts correctly
         using var w = new StreamWriter(new FileStream(System.IO.Path.GetFullPath(ExpandHome(file)), FileMode.CreateNew), new System.Text.UTF8Encoding(true));
         w.WriteLine("started,seconds,progress_start,progress_end,title,author,path");
-        using var cmd = Cmd("""
+        using var rd = _db.Query("""
             SELECT s.started, s.seconds, s.progress_start, s.progress_end, b.title, b.author, COALESCE(b.path, s.key)
             FROM sessions s LEFT JOIN books b ON b.key=s.key ORDER BY s.started
             """);
-        using var rd = cmd.ExecuteReader();
         for (; rd.Read(); n++)
             w.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"{rd.GetString(0)},{rd.GetDouble(1):0},{Dbl(rd.GetValue(2)):0.####},{Dbl(rd.GetValue(3)):0.####},{Q(Str(rd.GetValue(4)))},{Q(Str(rd.GetValue(5)))},{Q(rd.GetString(6))}"));
@@ -529,8 +485,7 @@ public sealed class Library : IDisposable
     public Dictionary<DateOnly, double> DailySeconds()
     {
         var r = new Dictionary<DateOnly, double>();
-        using var cmd = Cmd("SELECT date(started) d, SUM(seconds) FROM sessions WHERE d IS NOT NULL GROUP BY d");
-        using var rd = cmd.ExecuteReader();
+        using var rd = _db.Query("SELECT date(started) d, SUM(seconds) FROM sessions WHERE d IS NOT NULL GROUP BY d");
         while (rd.Read())
             if (DateOnly.TryParse(rd.GetString(0), CultureInfo.InvariantCulture, out var d)) r[d] = rd.GetDouble(1);
         return r;
@@ -555,8 +510,7 @@ public sealed class Library : IDisposable
                 InTransaction(() =>
                 {
                     var rows = new List<(string fp, string? t, string? a, string? lr, double? p)>();
-                    using (var cmd = Cmd("SELECT filepath, title, author, last_read, reading_progress FROM epy.library"))
-                    using (var rd = cmd.ExecuteReader())
+                    using (var rd = _db.Query("SELECT filepath, title, author, last_read, reading_progress FROM epy.library"))
                         while (rd.Read())
                             rows.Add((rd.GetString(0), Str(rd.GetValue(1)), Str(rd.GetValue(2)), Str(rd.GetValue(3)), Dbl(rd.GetValue(4))));
                     foreach (var (fp, t, a, lr, p) in rows)
@@ -569,18 +523,16 @@ public sealed class Library : IDisposable
 
                     // epy wraps text differently, so keep only the relative position (textwidth 0 = "use rel_pctg")
                     var rstates = new List<(string fp, int ci, double? pct)>();
-                    using (var cmd = Cmd("SELECT filepath, content_index, rel_pctg FROM epy.reading_states"))
-                    using (var rd = cmd.ExecuteReader())
+                    using (var rd = _db.Query("SELECT filepath, content_index, rel_pctg FROM epy.reading_states"))
                         while (rd.Read()) rstates.Add((rd.GetString(0), rd.GetInt32(1), Dbl(rd.GetValue(2))));
                     foreach (var (fp, ci, pct) in rstates)
-                        states += ExecCount("INSERT OR IGNORE INTO reading_states VALUES ($k, $c, 0, 0, $p)", ("$k", PathKey(fp)), ("$c", ci), ("$p", pct ?? 0.0));
+                        states += Exec("INSERT OR IGNORE INTO reading_states VALUES ($k, $c, 0, 0, $p)", ("$k", PathKey(fp)), ("$c", ci), ("$p", pct ?? 0.0));
 
                     var bms = new List<(string fp, string name, int ci, double? pct)>();
-                    using (var cmd = Cmd("SELECT filepath, name, content_index, rel_pctg FROM epy.bookmarks"))
-                    using (var rd = cmd.ExecuteReader())
+                    using (var rd = _db.Query("SELECT filepath, name, content_index, rel_pctg FROM epy.bookmarks"))
                         while (rd.Read()) bms.Add((rd.GetString(0), rd.GetString(1), rd.GetInt32(2), Dbl(rd.GetValue(3))));
                     foreach (var (fp, name, ci, pct) in bms)
-                        marks += ExecCount("INSERT OR IGNORE INTO bookmarks VALUES ($k, $n, $c, 0, 0, $p)", ("$k", PathKey(fp)), ("$n", name), ("$c", ci), ("$p", pct ?? 0.0));
+                        marks += Exec("INSERT OR IGNORE INTO bookmarks VALUES ($k, $n, $c, 0, 0, $p)", ("$k", PathKey(fp)), ("$n", name), ("$c", ci), ("$p", pct ?? 0.0));
                 });
             }
             finally
@@ -597,12 +549,11 @@ public sealed class Library : IDisposable
             {
                 InTransaction(() =>
                 {
-                    folders += ExecCount("INSERT OR IGNORE INTO folders SELECT path FROM epyl.folders");
+                    folders += Exec("INSERT OR IGNORE INTO folders SELECT path FROM epyl.folders");
                     var rows = new List<(string path, string? t, string? a, string? added, int hidden, string? st, string? fin)>();
-                    using (var cmd = Cmd("SELECT path, title, author, added, hidden, status, finished_at FROM epyl.books"))
-                    using (var rd = cmd.ExecuteReader())
+                    using (var rd = _db.Query("SELECT path, title, author, added, hidden, status, finished_at FROM epyl.books"))
                         while (rd.Read())
-                            rows.Add((rd.GetString(0), Str(rd.GetValue(1)), Str(rd.GetValue(2)), Str(rd.GetValue(3)), rd.IsDBNull(4) ? 0 : rd.GetInt32(4), Str(rd.GetValue(5)), Str(rd.GetValue(6))));
+                            rows.Add((rd.GetString(0), Str(rd.GetValue(1)), Str(rd.GetValue(2)), Str(rd.GetValue(3)), rd.IsNull(4) ? 0 : rd.GetInt32(4), Str(rd.GetValue(5)), Str(rd.GetValue(6))));
                     foreach (var r in rows)
                     {
                         UpsertBook(r.path, r.t, r.a);
@@ -613,7 +564,7 @@ public sealed class Library : IDisposable
                     }
                     // sessions only once: they have no natural key to merge on
                     if (Scalar<long>("SELECT COUNT(*) FROM sessions") == 0)
-                        sessions += ExecCount("INSERT INTO sessions (key, started, seconds, progress_start, progress_end) SELECT key, started, seconds, progress_start, progress_end FROM epyl.sessions");
+                        sessions += Exec("INSERT INTO sessions (key, started, seconds, progress_start, progress_end) SELECT key, started, seconds, progress_start, progress_end FROM epyl.sessions");
                 });
             }
             finally

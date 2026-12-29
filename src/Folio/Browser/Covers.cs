@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -6,40 +5,22 @@ using System.Text;
 using Folio.Formats;
 using Folio.Text;
 using Folio.Tui;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.Formats.Bmp;
-using SixLabors.ImageSharp.Formats.Gif;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Folio.Browser;
+
+/// <summary>The add-on images, which reads and writes the formats of pictures. Without it, folio shows no covers and no pictures in the text.</summary>
+public interface IImages
+{
+    /// <summary>The size without decoding, or null when this is not a picture we can read.</summary>
+    (int W, int H)? SizeOf(byte[] bytes);
+    RgbImage? Decode(byte[] bytes);
+    /// <summary>As PNG or JPEG, whichever is smaller.</summary>
+    byte[] Encode(byte[] rgba, int w, int h);
+}
 
 /// <summary>An RGB image, 3 bytes per pixel.</summary>
 public sealed class RgbImage
 {
-    /// <summary>The formats that folio reads. The package has no code for others, or to write these: build/pack.cs removes it.</summary>
-    public static readonly Configuration Formats = Readers();
-    static readonly DecoderOptions Options = new() { Configuration = Formats, MaxFrames = 1, SkipMetadata = true };
-
-    static Configuration Readers()
-    {
-        var formats = new Configuration();
-        void Add(IImageFormat format, IImageFormatDetector detector, IImageDecoder decoder)
-        {
-            formats.ImageFormatsManager.AddImageFormatDetector(detector);
-            formats.ImageFormatsManager.SetDecoder(format, decoder);
-        }
-        Add(JpegFormat.Instance, new JpegImageFormatDetector(), JpegDecoder.Instance);
-        Add(PngFormat.Instance, new PngImageFormatDetector(), PngDecoder.Instance);
-        Add(GifFormat.Instance, new GifImageFormatDetector(), GifDecoder.Instance);
-        Add(BmpFormat.Instance, new BmpImageFormatDetector(), BmpDecoder.Instance);
-        Add(WebpFormat.Instance, new WebpImageFormatDetector(), WebpDecoder.Instance);
-        return formats;
-    }
-
     public readonly int Width, Height;
     public readonly byte[] Data;
 
@@ -57,46 +38,9 @@ public sealed class RgbImage
     }
 
     /// <summary>The size without decoding, or null when this is not a picture we can read.</summary>
-    public static (int W, int H)? SizeOf(byte[] bytes)
-    {
-        // the library reads a PNG to its end for the size, and refuses one that is cut off
-        if (IsPng(bytes)) return bytes.Length < 24 ? null : (BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)));
-        try
-        {
-            var info = Image.Identify(Options, bytes);
-            return (info.Width, info.Height);
-        }
-        catch (Exception e) when (e is ImageFormatException or NotSupportedException) { return null; } // e.g. SVG
-    }
+    public static (int W, int H)? SizeOf(byte[] bytes) => Libraries.AddOn<IImages>("images").SizeOf(bytes);
 
-    static bool IsPng(byte[] bytes) => bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G']);
-
-    public static RgbImage? Decode(byte[] bytes)
-    {
-        try
-        {
-            // a file that is cut off still shows its first part
-            using var image = IsPng(bytes)
-                ? PngDecoder.Instance.Decode<Rgba32>(new PngDecoderOptions { GeneralOptions = Options, PngCrcChunkHandling = PngCrcChunkHandling.IgnoreAll }, new MemoryStream(bytes))
-                : Image.Load<Rgba32>(Options, bytes);
-            var data = new byte[image.Width * image.Height * 4];
-            image.CopyPixelDataTo(data);
-            var rgb = new byte[image.Width * image.Height * 3];
-            for (int i = 0, j = 0; i < data.Length; i += 4, j += 3)
-            {
-                // flatten transparency onto white, like a page
-                int a = data[i + 3];
-                rgb[j] = (byte)((data[i] * a + 255 * (255 - a)) / 255);
-                rgb[j + 1] = (byte)((data[i + 1] * a + 255 * (255 - a)) / 255);
-                rgb[j + 2] = (byte)((data[i + 2] * a + 255 * (255 - a)) / 255);
-            }
-            return new RgbImage(image.Width, image.Height, rgb);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
+    public static RgbImage? Decode(byte[] bytes) => Libraries.AddOn<IImages>("images").Decode(bytes);
 
     /// <summary>Area-average resize: good quality when shrinking, which is all covers need.</summary>
     public RgbImage Resize(int w, int h)
@@ -332,6 +276,7 @@ public sealed class CoverStore
                 _queue.RemoveFirst();
             }
             object value = None;
+            bool missing = false;
             var (thumb, none) = Files(key);
             try
             {
@@ -345,11 +290,12 @@ public sealed class CoverStore
                     value = img;
                 }
             }
+            catch (BookException e) when (e.AddOn != null) { missing = true; } // try again when folio has the add-on
             catch (Exception)
             {
                 value = None;
             }
-            if (value == None)
+            if (value == None && !missing)
             {
                 try { File.WriteAllBytes(none, []); } catch (IOException) { }
             }

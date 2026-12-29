@@ -28,7 +28,7 @@ public static class Program
           folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
-          folio --get NAME...   install add-ons for more formats: web, pdf, asian-pdf, md, docs, or all
+          folio --get NAME...   install add-ons: images, web, pdf, asian-pdf, md, docs, or all
           folio --get           list the add-ons
           folio --upgrade       install the latest version
           folio -v, --version
@@ -68,7 +68,7 @@ public static class Program
 
         Lib opened;
         try { opened = new Lib(); }
-        catch (TypeInitializationException e) when (e.InnerException is DllNotFoundException)
+        catch (DllNotFoundException)
         {
             return Fail("folio needs SQLite. Install it, for example: apt install libsqlite3-0, dnf install sqlite-libs, apk add sqlite-libs");
         }
@@ -309,6 +309,11 @@ public static class Program
             if (cfg.Setting.RescanOnStart && lib.Folders().Count > 0) view.Rescan();
             view.Message = message;
             view.Reload(select);
+            if (view.Message == "" && !Libraries.HasImages && lib.GetMeta("images_hint") == null)
+            {
+                view.Message = "Covers and pictures need the add-on images. Run: folio --get images";
+                lib.SetMeta("images_hint", Lib.Now());
+            }
             while (true)
             {
                 var chosen = view.Run();

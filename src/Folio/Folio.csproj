@@ -15,6 +15,7 @@
     <!-- dotnet pack + dotnet tool install -g gives a `folio` command -->
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>folio</ToolCommandName>
+    <ToolEntryPoint>start.dll</ToolEntryPoint>
     <PackageId>Folio.Reader</PackageId>
     <!-- folio.pdb stays in bin for development, but not in the package -->
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
@@ -22,32 +23,28 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.1" />
-    <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="3.0.5" />
-    <!-- 3.1 is the last version that builds without a license key. NuGet warns about its TIFF and histogram code, which
-         folio does not use and the package does not have, and about color profiles, which folio does not read. -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
     <PackageDownload Include="Microsoft.NET.ILLink.Tasks" Version="[10.0.16]" />
   </ItemGroup>
 
-  <!-- the package gets the libraries trimmed and compressed, and the add-ons become files for the release: see Libraries.cs -->
+  <!-- the package gets folio compressed and a launcher for it, and the add-ons become files for the release: see Libraries.cs -->
   <Target Name="PackLibraries" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' != 'true'">
     <PropertyGroup>
       <LibrariesDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)libraries/</LibrariesDir>
       <ILLink>$(NuGetPackageRoot)microsoft.net.illink.tasks/10.0.16/tools/net/illink.dll</ILLink>
     </PropertyGroup>
     <Exec Command="dotnet build ../AddOns/AddOns.slnx -c $(Configuration) -v quiet --nologo" />
+    <Exec Command="dotnet build ../Launcher -c $(Configuration) -v quiet --nologo" />
     <WriteLinesToFile File="$(LibrariesDir)references.txt" Lines="@(ReferencePath)" Overwrite="true" />
     <Exec Command="dotnet run --file pack.cs -- &quot;$(LibrariesDir.TrimEnd('/'))&quot; &quot;$(ILLink)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(LibrariesDir)references.txt&quot; $(Configuration)" WorkingDirectory="$(MSBuildProjectDirectory)/../../build" />
     <ItemGroup>
-      <!-- without folio.deps.json, .NET takes the libraries that are there and asks folio for the others -->
-      <PackedLibrary Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('SQLitePCLRaw.')) Or '%(Filename)' == 'SixLabors.ImageSharp' Or '%(Filename)' == 'Microsoft.Data.Sqlite' Or '%(Filename)%(Extension)' == 'folio.deps.json'" />
+      <PackedLibrary Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('folio'))" />
       <ResolvedFileToPublish Remove="@(PackedLibrary)" />
-      <ResolvedFileToPublish Include="$(LibrariesDir)images.br" RelativePath="images.br" CopyToPublishDirectory="PreserveNewest" />
-      <ResolvedFileToPublish Include="$(LibrariesDir)database.br" RelativePath="database.br" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(LibrariesDir)folio.br" RelativePath="folio.br" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="../Launcher/bin/$(Configuration)/net10.0/start.dll" RelativePath="start.dll" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(ProjectRuntimeConfigFilePath)" RelativePath="start.runtimeconfig.json" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
     <!-- the package takes the whole folder, also files that an older build left there -->
-    <Delete Files="@(PackedLibrary->'$(PublishDir)%(Filename)%(Extension)')" />
+    <Delete Files="@(PackedLibrary->'$(PublishDir)%(Filename)%(Extension)');$(PublishDir)images.br;$(PublishDir)database.br" />
   </Target>
 
 </Project>

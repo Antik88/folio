@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <!-- 3.1 is the last version that builds without a license key. NuGet warns about its TIFF and histogram code, which
-         folio does not use and the add-on does not have, and about color profiles, which folio does not read. -->
+         folio does not use and the add-on does not have, and about color profiles, which folio does not read.
+         AddOn.cs refuses the BMP files of GHSA-728h-j83x-rx28. -->
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
   </ItemGroup>
 </Project>

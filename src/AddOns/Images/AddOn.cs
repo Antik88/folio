@@ -37,6 +37,7 @@ sealed class AddOn : IImages
     {
         // the library reads a PNG to its end for the size, and refuses one that is cut off
         if (IsPng(bytes)) return bytes.Length < 24 ? null : (BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)));
+        if (IsBadBmp(bytes)) return null;
         try
         {
             var info = Image.Identify(Options, bytes);
@@ -47,8 +48,23 @@ sealed class AddOn : IImages
 
     static bool IsPng(byte[] bytes) => bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G']);
 
+    /// <summary>
+    /// A BMP says how many colors its palette has and where its pixels start. ImageSharp 3.1 takes that much memory, up to 2 GB,
+    /// also when the file is much smaller (GHSA-728h-j83x-rx28).
+    /// </summary>
+    static bool IsBadBmp(byte[] bytes)
+    {
+        var bmp = bytes.AsSpan();
+        if (bmp.StartsWith("BA"u8)) bmp = bmp[Math.Min(14, bmp.Length)..]; // a list of pictures: the first one follows
+        if (!bmp.StartsWith("BM"u8) || bmp.Length < 18) return false;
+        uint Number(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b[at..]);
+        // the short headers of OS/2 have no number of colors
+        return Number(bmp, 10) > bytes.Length || Number(bmp, 14) >= 40 && bmp.Length >= 50 && Number(bmp, 46) > bytes.Length / 4;
+    }
+
     public RgbImage? Decode(byte[] bytes)
     {
+        if (IsBadBmp(bytes)) return null;
         try
         {
             // a file that is cut off still shows its first part

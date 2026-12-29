@@ -62,6 +62,54 @@ public class ImageTests
         Assert.Equal((4, 2, Tui.Style.Rgb(255, 0, 0)), (img.Width, img.Height, img.Pixel(3, 1)));
     }
 
+    /// <summary>A picture of 1 × 1 with 8 bits: the header, a palette of 256 white colors and one row.</summary>
+    static byte[] Bmp(int header, int colors, int? pixels = null, bool list = false)
+    {
+        int start = list ? 14 : 0, palette = start + 14 + header, end = palette + 256 * (header == 12 ? 3 : 4);
+        var bmp = new byte[end + 4];
+        bmp.AsSpan(palette, end - palette).Fill(255);
+        void Number(int at, int value) => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(start + at), value);
+        if (list) "BA"u8.CopyTo(bmp);
+        "BM"u8.CopyTo(bmp.AsSpan(start));
+        Number(10, pixels ?? end);
+        Number(14, header);
+        if (header == 12) (bmp[start + 18], bmp[start + 20], bmp[start + 22], bmp[start + 24]) = (1, 1, 1, 8);
+        else
+        {
+            (bmp[start + 18], bmp[start + 22], bmp[start + 26], bmp[start + 28]) = (1, 1, 1, 8);
+            Number(46, colors);
+        }
+        return bmp;
+    }
+
+    [Theory]
+    [InlineData(40, 256)]
+    [InlineData(40, 0)]
+    [InlineData(108, 256)]
+    [InlineData(12, 0)] // the old header is short: the palette is where the others have the number of colors
+    [InlineData(40, 256, true)]
+    public void A_bmp_with_a_palette_is_decoded(int header, int colors, bool list = false)
+    {
+        var bmp = Bmp(header, colors, list: list);
+        Assert.Equal((1, 1), Browser.RgbImage.SizeOf(bmp));
+        Assert.Equal(Tui.Style.Rgb(255, 255, 255), Browser.RgbImage.Decode(bmp)!.Pixel(0, 0));
+    }
+
+    [Theory]
+    [InlineData(10_000_000, 54 + 40_000_000)]
+    [InlineData(0, 54 + 40_000_000)]
+    [InlineData(-1, -1)]
+    [InlineData(10_000_000, 68 + 40_000_000, true)]
+    public void A_small_bmp_does_not_take_much_memory(int colors, int pixels, bool list = false)
+    {
+        var bmp = Bmp(40, colors, pixels, list);
+        Browser.RgbImage.SizeOf(Bmp(40, 256)); // loads the add-on
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Null(Browser.RgbImage.SizeOf(bmp));
+        Assert.Null(Browser.RgbImage.Decode(bmp));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_000_000);
+    }
+
     [Theory]
     [InlineData("png")]
     [InlineData("jpg")]

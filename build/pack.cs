@@ -14,6 +14,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Text;
 using Mono.Cecil;
 
 var (output, illink, folio) = (args[0], args[1], args[2]);
@@ -61,13 +62,20 @@ foreach (var other in Directory.GetFiles(trimmed).Where(f => !all.Any(l => Path.
 File.Copy(folio, Trimmed(folio));
 foreach (var l in all.Append(folio).Select(Trimmed).Where(File.Exists)) Strip(l);
 
+var complete = Path.Combine(output, "complete");
+Directory.CreateDirectory(complete);
+var fonts = pdf.Single(p => Path.GetFileName(p) == "UglyToad.PdfPig.Fonts.dll");
+var completeFonts = Path.Combine(complete, Path.GetFileName(fonts));
+RemoveKerning(fonts, completeFonts);
+RemoveKerning(Trimmed(fonts), Trimmed(fonts));
+
 File.WriteAllBytes(Path.Combine(output, "folio.br"), Compress("folio.br", File.ReadAllBytes(Trimmed(folio))));
 Pack("folio-images.br", [pictures, .. images.Select(Trimmed)]);
 Pack("folio-web.br", [web]);
 Pack("folio-docs.br", [docs]);
 Pack("folio-md.br", [markdownReader, .. markdown.Select(Trimmed)]);
 Pack("folio-pdf.br", [pdfReader, .. pdf.Select(Trimmed)]);
-Pack("folio-asian-pdf.br", [pdfReader, .. pdf]);
+Pack("folio-asian-pdf.br", [pdfReader, .. pdf.Select(p => p == fonts ? completeFonts : p)]);
 
 List<string> Libraries(string prefix) =>
     references.Where(r => Path.GetFileName(r).StartsWith(prefix)).ToList() is { Count: > 0 } found ? found : throw new Exception("no " + prefix);
@@ -112,6 +120,26 @@ static void Strip(string library)
     assembly.Write(library);
 }
 
+// The standard fonts of PDF have a table with the distance between pairs of letters. It is for programs that write or draw a PDF:
+// in a file that folio reads, the letters have positions.
+static void RemoveKerning(string library, string output)
+{
+    using var assembly = Mono.Cecil.AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(library)));
+    var resources = assembly.MainModule.Resources;
+    int found = 0;
+    for (int i = 0; i < resources.Count; i++)
+    {
+        if (resources[i] is not EmbeddedResource font || !font.Name.EndsWith(".afm")) continue;
+        var text = Encoding.Latin1.GetString(font.GetResourceData());
+        int from = text.IndexOf("StartKernData"), to = text.IndexOf("EndKernData");
+        if (from < 0 || to < from) continue; // a typewriter font has none
+        resources[i] = new EmbeddedResource(font.Name, font.Attributes, Encoding.Latin1.GetBytes(text[..from] + text[(to + "EndKernData".Length)..].TrimStart()));
+        found++;
+    }
+    if (found == 0) throw new Exception("PdfPig keeps its kerning tables in another place now");
+    assembly.Write(output);
+}
+
 static List<string> CharacterMaps(string library)
 {
     using var pe = new PEReader(File.OpenRead(library));
@@ -122,7 +150,7 @@ static List<string> CharacterMaps(string library)
 void Pack(string name, IEnumerable<string> libraries)
 {
     using var data = new MemoryStream();
-    using (var writer = new BinaryWriter(data, System.Text.Encoding.UTF8, leaveOpen: true))
+    using (var writer = new BinaryWriter(data, Encoding.UTF8, leaveOpen: true))
         foreach (var file in libraries.Where(File.Exists)) // illink drops a library without used code
         {
             var bytes = File.ReadAllBytes(file);

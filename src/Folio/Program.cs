@@ -28,6 +28,7 @@ public static class Program
           folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
+          folio --upgrade       install the latest version
           folio -v, --version
 
         Formats: epub, fb2, fb2.zip, mobi, azw, azw3, pdf, docx, doc, md, html, txt, URL,
@@ -51,6 +52,8 @@ public static class Program
             Console.WriteLine("folio v" + typeof(Program).Assembly.GetName().Version?.ToString(3));
             return 0;
         }
+        if (args.Length > 0 && args[0] is "--upgrade")
+            return Upgrade.Run(Version.Parse(typeof(Program).Assembly.GetName().Version!.ToString(3)));
 
         Config cfg;
         try { cfg = Config.Load(); }

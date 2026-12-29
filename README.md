@@ -18,6 +18,7 @@ folio --tracker       print the reading tracker
 folio --export FILE   write all reading sessions to a CSV file
 folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
+folio --upgrade       install the latest version
 ```
 
 Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), PDF, DOCX, DOC, Markdown, HTML, TXT, URL.
@@ -49,18 +50,36 @@ shows the whole page. It does not run JavaScript, so a page that loads its text 
 
 ## Installation
 
-```
-cd src\Folio
-dotnet pack -c Release -o ..\..\nupkg
-dotnet tool install -g Folio.Reader --add-source ..\..\nupkg
-folio
+You need the .NET 10 SDK. Install folio once:
+
+```powershell
+irm https://raw.githubusercontent.com/Antik88/folio/main/install.ps1 | iex
 ```
 
-Update: `dotnet tool update -g Folio.Reader --add-source ..\..\nupkg` (after you
-increase `<Version>` in `Folio.csproj`). Uninstall: `dotnet tool uninstall -g Folio.Reader`.
+On Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Antik88/folio/main/install.sh | sh
+```
+
+Upgrade: `folio --upgrade`. Close other folio windows first, because Windows locks the files of a running program.
+Versions before 0.9.0 do not have this command: run the install command again.
+Uninstall: `dotnet tool uninstall -g Folio.Reader`.
+
+To install your own build:
+
+```
+dotnet pack src\Folio -c Release -o nupkg
+dotnet tool update -g Folio.Reader --source nupkg
+```
 
 Or a self-contained exe that does not need .NET installed:
 `dotnet publish src\Folio -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`.
+
+### Releases
+
+Increase `<Version>` in `Folio.csproj` and push it to `main`. GitHub Actions runs the tests, builds the package and
+publishes it as a release (`.github/workflows/release.yml`). A version that already has a release is skipped.
 
 ## Moving from epy / epyl
 

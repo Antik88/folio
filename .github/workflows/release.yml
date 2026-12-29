@@ -1,0 +1,48 @@
+name: Release
+
+# A new <Version> in Folio.csproj on main becomes a GitHub release with the package.
+on:
+  push:
+    branches: [main]
+    paths: [src/Folio/Folio.csproj]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Read the version
+        id: version
+        run: |
+          version=$(dotnet msbuild src/Folio/Folio.csproj -getProperty:Version | tr -d '\r')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already released"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test
+        if: steps.version.outputs.new
+        run: dotnet test tests/Folio.Tests -c Release
+      - name: Pack
+        if: steps.version.outputs.new
+        run: dotnet pack src/Folio -c Release -o nupkg
+      - name: Release
+        if: steps.version.outputs.new
+        run: gh release create "v$VERSION" "nupkg/Folio.Reader.$VERSION.nupkg" --target "$GITHUB_SHA" --generate-notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}

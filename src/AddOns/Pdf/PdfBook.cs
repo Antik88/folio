@@ -322,7 +322,7 @@ public sealed class PdfBook : HtmlEbook
 
         var html = new StringBuilder();
         if (Libraries.NoAsianPdf && pages.Any(p => p.MissingText))
-            html.Append("<p>[Some text is missing here. If it is Chinese, Japanese or Korean, close folio and run: folio --asian-pdf]</p>\n");
+            html.Append("<p>[Some text is missing here. If it is Chinese, Japanese or Korean, close folio and run: folio --get asian-pdf]</p>\n");
         Part? open = null; // the last paragraph, which may continue on the next page
         void Close()
         {

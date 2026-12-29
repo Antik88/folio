@@ -49,6 +49,6 @@ jobs:
           dotnet test tests/Folio.Tests -c Release --no-build --filter 'FullyQualifiedName!~PdfTests'
       - name: Release
         if: steps.version.outputs.new
-        run: gh release create "v$VERSION" "nupkg/Folio.Reader.$VERSION.nupkg" src/Folio/obj/Release/net10.0/libraries/pdf-asian.br --target "$GITHUB_SHA" --generate-notes
+        run: gh release create "v$VERSION" "nupkg/Folio.Reader.$VERSION.nupkg" src/Folio/obj/Release/net10.0/libraries/folio-*.br --target "$GITHUB_SHA" --generate-notes
         env:
           VERSION: ${{ steps.version.outputs.version }}

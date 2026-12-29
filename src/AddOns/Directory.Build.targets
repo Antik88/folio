@@ -1,0 +1,7 @@
+<Project>
+  <!-- a build of the solution puts the add-ons next to folio, so that "dotnet run" has them -->
+  <Target Name="CopyToFolio" AfterTargets="Build">
+    <ItemGroup><AddOnFile Include="$(OutDir)*.dll" /></ItemGroup>
+    <Copy SourceFiles="@(AddOnFile)" DestinationFolder="$(MSBuildThisFileDirectory)../Folio/bin/$(Configuration)/$(TargetFramework)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

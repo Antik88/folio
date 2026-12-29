@@ -24,6 +24,14 @@ public interface IEbook : IDisposable
     byte[]? GetCover();
 }
 
+/// <summary>The reader in an add-on, see <see cref="Libraries.AddOn"/>. Its class is Folio.AddOn.</summary>
+public interface IAddOn
+{
+    /// <param name="converted">What a converter made from the file, or null.</param>
+    IEbook Open(string path, byte[]? converted = null);
+    BookMeta? ReadMeta(string path);
+}
+
 public static class Ebooks
 {
     /// <summary>One kind of file. Meta and Cover read only what the library needs; without them it shows the file name.</summary>
@@ -34,10 +42,15 @@ public static class Ebooks
         new([".epub", ".epub3"], p => new EpubBook(p), EpubBook.ReadMeta, EpubBook.ReadCover),
         new([".fb2", ".fb2.zip"], p => new Fb2Book(p), Fb2Book.ReadMeta, Fb2Book.ReadCover),
         new([".mobi", ".azw", ".azw3"], p => new MobiBook(p), p => Mobi.MobiDocument.Load(p).Meta, p => Mobi.MobiDocument.Load(p).Cover),
-        new([".pdf"], p => new PdfBook(p), PdfBook.ReadMeta),
-        new([".docx", ".doc", ".md", ".markdown", ".html", ".htm"], p => new TextBook(p), p => new TextBook(p).Meta),
-        new([".txt"], p => new TextBook(p)),
+        InAddOn("pdf", ".pdf"),
+        InAddOn("docs", ".docx", ".doc"),
+        InAddOn("md", ".md", ".markdown"),
+        InAddOn("web", ".html", ".htm"),
+        new([".txt"], p => Libraries.AddOn("docs").Open(p)),
     ];
+
+    static Format InAddOn(string name, params string[] extensions) =>
+        new(extensions, p => Libraries.AddOn(name).Open(p), p => Libraries.AddOn(name).ReadMeta(p));
 
     /// <summary>File type → a command that prints the file as HTML or text (config.json). It wins over folio's own reader.</summary>
     public static Dictionary<string, string> Converters { get; set; } = new();
@@ -67,8 +80,13 @@ public static class Ebooks
     {
         try
         {
-            if (IsUrl(path)) return UrlBook.Open(path);
-            if (ConverterOf(path) is { } command) return new TextBook(path, Convert(path, command));
+            if (IsUrl(path)) return Libraries.AddOn("web").Open(path);
+            if (ConverterOf(path) is { } command)
+            {
+                var converted = Convert(path, command);
+                bool markup = MarkupStart.IsMatch(Encoding.Latin1.GetString(converted, 0, Math.Min(converted.Length, 200)));
+                return Libraries.AddOn(markup ? "web" : "docs").Open(path, converted);
+            }
             if (Find(path) is { } format) return format.Open(path);
         }
         catch (BookException) { throw; }
@@ -133,6 +151,8 @@ public static class Ebooks
         return s.Length == 0 ? null : s;
     }
 
+    /// <summary>The first characters of a page, after a byte order mark (UTF-8, read as Latin-1).</summary>
+    static readonly Regex MarkupStart = new(@"^(\u00EF\u00BB\u00BF)?\s*<[!?a-zA-Z]");
     static readonly Regex WhitespaceRx = new(@"\s+");
 
     // ------------------------------------------------------------- XML helpers
@@ -146,7 +166,7 @@ public static class Ebooks
         CheckCharacters = false,
     };
 
-    internal static XDocument LoadXml(byte[] data)
+    public static XDocument LoadXml(byte[] data)
     {
         using var ms = new MemoryStream(data);
         using var reader = XmlReader.Create(ms, XmlSettings);
@@ -160,7 +180,7 @@ public static class Ebooks
     }
 
     /// <summary>Decode HTML/XML bytes honouring a BOM, the HTTP charset, the XML declaration or a meta charset; UTF-8 otherwise.</summary>
-    internal static string DecodeMarkup(byte[] data, string? httpCharset = null)
+    public static string DecodeMarkup(byte[] data, string? httpCharset = null)
     {
         if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) return Encoding.UTF8.GetString(data, 3, data.Length - 3);
         if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE) return Encoding.Unicode.GetString(data, 2, data.Length - 2);
@@ -186,7 +206,7 @@ public static class Ebooks
 
     static readonly Regex CharsetRx = new(@"(?:encoding|charset)\s*=\s*[""']?([A-Za-z0-9_\-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    internal static string ImageName(string src, byte[] data)
+    public static string ImageName(string src, byte[] data)
     {
         string name = System.IO.Path.GetFileName(src.Split('#', '?')[0]);
         if (System.IO.Path.HasExtension(name)) return name;
@@ -201,6 +221,9 @@ public static class Ebooks
 
 public sealed class BookException : Exception
 {
+    /// <summary>The add-on that would open the book.</summary>
+    public string? AddOn { get; init; }
+
     public BookException(string message, Exception? inner = null) : base(message, inner) { }
 }
 

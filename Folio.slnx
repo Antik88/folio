@@ -2,6 +2,12 @@
   <Folder Name="/src/">
     <Project Path="src/Folio/Folio.csproj" />
   </Folder>
+  <Folder Name="/src/AddOns/">
+    <Project Path="src/AddOns/Docs/Folio.Docs.csproj" />
+    <Project Path="src/AddOns/Markdown/Folio.Markdown.csproj" />
+    <Project Path="src/AddOns/Pdf/Folio.Pdf.csproj" />
+    <Project Path="src/AddOns/Web/Folio.Web.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Folio.Tests/Folio.Tests.csproj" />
   </Folder>

@@ -298,6 +298,9 @@ public sealed class Library : IDisposable
         return rd.GetInt64(0) != fi.Length || Math.Abs(mtime - MTime(fi)) > 1;
     }
 
+    /// <summary>A new add-on can read files that had no title until now.</summary>
+    public void ReadAgain() => Exec("UPDATE books SET mtime=0 WHERE title IS NULL");
+
     static double MTime(FileInfo fi) => (fi.LastWriteTimeUtc - DateTime.UnixEpoch).TotalSeconds;
 
     // --------------------------------------------------------------- books

@@ -1,11 +1,14 @@
 // Makes the libraries of folio small for the package. Folio.csproj runs it on publish and pack:
-//   dotnet run --file pack.cs -- OUT ILLINK FOLIO.DLL REFERENCES (a file with one path per line)
-// It removes the code that folio does not use, and puts the rest into OUT/*.br, which Libraries.cs opens:
-//   images.br     ImageSharp
-//   pdf.br        PdfPig without the character maps for Chinese, Japanese and Korean, which are half of its size
-//   markdown.br   Markdig
-//   database.br   the SQLite libraries
-//   pdf-asian.br  all of PdfPig; not in the package: folio --asian-pdf downloads it from the release
+//   dotnet run --file pack.cs -- OUT ILLINK FOLIO.DLL REFERENCES (a file with one path per line) CONFIGURATION
+// It removes the code that folio does not use, and puts the rest into OUT/*.br, which Libraries.cs opens. In the package:
+//   images.br          ImageSharp
+//   database.br        the SQLite libraries
+// Not in the package, folio --get downloads them from the release:
+//   folio-web.br       web pages and HTML
+//   folio-md.br        Markdown, with Markdig
+//   folio-docs.br      DOCX, DOC and TXT
+//   folio-pdf.br       PDF, with PdfPig without the character maps for Chinese, Japanese and Korean, which are half of its size
+//   folio-asian-pdf.br PDF, with all of PdfPig
 #:package Mono.Cecil@0.11.6
 using System.Diagnostics;
 using System.IO.Compression;
@@ -14,7 +17,12 @@ using System.Reflection.PortableExecutable;
 using Mono.Cecil;
 
 var (output, illink, folio) = (args[0], args[1], args[2]);
-var references = File.ReadAllLines(args[3]).Where(r => r != "").ToList();
+var addOns = Path.Combine("..", "src", "AddOns");
+string Built(string addOn, string library) => Path.GetFullPath(Path.Combine(addOns, addOn, "bin", args[4], "net10.0", library + ".dll"));
+string web = Built("Web", "Folio.Web"), docs = Built("Docs", "Folio.Docs"), pdfReader = Built("Pdf", "Folio.Pdf"), markdownReader = Built("Markdown", "Folio.Markdown");
+List<string> readers = [web, docs, pdfReader, markdownReader];
+var references = File.ReadAllLines(args[3]).Where(r => r != "")
+    .Concat(Directory.GetFiles(Path.GetDirectoryName(pdfReader)!, "UglyToad.*.dll")).Append(Built("Markdown", "Markdig")).ToList();
 var images = Libraries("SixLabors.ImageSharp");
 var pdf = Libraries("UglyToad.PdfPig");
 var markdown = Libraries("Markdig");
@@ -53,7 +61,8 @@ File.WriteAllText(keep, """
     </linker>
     """);
 
-List<string> options = [illink, "-a", folio, "all", "-x", keep, "-out", trimmed, "--substitutions", substitutions, "--trim-mode", "skip", "--action", "skip", "--action", "copy", "folio", "--nowarn", "IL2026;IL2104;IL2121"];
+List<string> options = [illink, "-a", folio, "all", "-x", keep, "-out", trimmed, "--substitutions", substitutions, "--trim-mode", "skip", "--action", "skip", "--action", "copy", "folio", "--nowarn", "IL2026;IL2072;IL2104;IL2121"];
+foreach (var r in readers) options.AddRange(["-a", r, "all", "--action", "copy", Path.GetFileNameWithoutExtension(r)]);
 foreach (var r in references) options.AddRange(["-reference", r]);
 foreach (var l in all) options.AddRange(["--action", "link", Path.GetFileNameWithoutExtension(l)]);
 using (var linker = Process.Start("dotnet", options))
@@ -65,10 +74,12 @@ foreach (var other in Directory.GetFiles(trimmed).Where(f => !all.Any(l => Path.
 foreach (var l in all.Select(Trimmed).Where(File.Exists)) Strip(l);
 
 Pack("images.br", images.Select(Trimmed));
-Pack("pdf.br", pdf.Select(Trimmed));
-Pack("markdown.br", markdown.Select(Trimmed));
 Pack("database.br", database.Select(Trimmed));
-Pack("pdf-asian.br", pdf);
+Pack("folio-web.br", [web]);
+Pack("folio-docs.br", [docs]);
+Pack("folio-md.br", [markdownReader, .. markdown.Select(Trimmed)]);
+Pack("folio-pdf.br", [pdfReader, .. pdf.Select(Trimmed)]);
+Pack("folio-asian-pdf.br", [pdfReader, .. pdf]);
 
 List<string> Libraries(string prefix) =>
     references.Where(r => Path.GetFileName(r).StartsWith(prefix)).ToList() is { Count: > 0 } found ? found : throw new Exception("no " + prefix);

@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Folio\Folio.csproj" />
+    <ProjectReference Include="..\..\src\AddOns\*\*.csproj" />
   </ItemGroup>
 
 </Project>

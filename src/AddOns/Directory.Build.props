@@ -1,0 +1,14 @@
+<Project>
+  <!-- the parts of folio that are not in its package: see Libraries.cs -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <DebugType>none</DebugType>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../Folio/Folio.csproj" Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

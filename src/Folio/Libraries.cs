@@ -2,48 +2,61 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.Loader;
 using Folio.Data;
+using Folio.Formats;
 
 namespace Folio;
 
 /// <summary>
-/// The package has the libraries in compressed files (made by build/pack.cs), which are opened when folio
-/// first needs them. In a normal build the libraries are ordinary files, and this class does nothing.
+/// The package has the libraries in compressed files (made by build/pack.cs), which are opened when folio first needs them.
+/// The readers for some formats are add-ons: compressed files that <c>folio --get</c> downloads from the release of this version.
+/// In a normal build the libraries and the add-ons are ordinary files next to folio.
 /// </summary>
 public static class Libraries
 {
-    const string Asian = "pdf-asian";
+    /// <summary>The add-on asian-pdf contains everything of pdf, so it comes first and folio does not need both.</summary>
+    static readonly (string Name, string Library, string Reads)[] AddOns =
+    [
+        ("web", "Folio.Web", "web pages, HTML files"),
+        ("asian-pdf", "Folio.Pdf", "PDF, also in Chinese, Japanese and Korean"),
+        ("pdf", "Folio.Pdf", "PDF"),
+        ("md", "Folio.Markdown", "Markdown"),
+        ("docs", "Folio.Docs", "DOCX, DOC, TXT"),
+    ];
+
     static readonly Dictionary<string, Assembly> Loaded = new();
+    static readonly HashSet<string> Renewed = new();
+    static readonly string Version = typeof(Libraries).Assembly.GetName().Version!.ToString(3);
+    static string Folder => Path.Combine(AppPaths.Root, "addons");
+    static string Release => $"{Upgrade.Downloads}v{Version}";
 
     /// <summary>The PDF library in use has no character maps for Chinese, Japanese and Korean.</summary>
     public static bool NoAsianPdf { get; private set; }
 
     public static void Init() => AssemblyLoadContext.Default.Resolving += (context, name) =>
     {
-        bool pdf = name.Name!.StartsWith("UglyToad.PdfPig");
-        var file = name.Name switch
-        {
-            "SixLabors.ImageSharp" => "images",
-            "Markdig" => "markdown",
-            "Microsoft.Data.Sqlite" or "SQLitePCLRaw.core" or "SQLitePCLRaw.provider.sqlite3" => "database",
-            _ => pdf ? "pdf" : null,
-        };
-        if (file == null) return null;
         lock (Loaded)
         {
-            if (Loaded.TryGetValue(name.Name, out var known)) return known;
-            var asian = AsianFile(name.Version!);
-            NoAsianPdf |= pdf && !File.Exists(asian);
-            var pack = pdf && !NoAsianPdf ? asian : InPackage(file);
+            if (Loaded.TryGetValue(name.Name!, out var known)) return known;
+            var built = NextToFolio(name.Name + ".dll");
+            if (File.Exists(built)) return context.LoadFromAssemblyPath(built);
+            var pack = name.Name switch
+            {
+                "SixLabors.ImageSharp" => NextToFolio("images.br"),
+                "Microsoft.Data.Sqlite" or "SQLitePCLRaw.core" or "SQLitePCLRaw.provider.sqlite3" => NextToFolio("database.br"),
+                _ => null,
+            };
             if (!File.Exists(pack)) return null;
-            foreach (var (library, data) in Unpack(File.ReadAllBytes(pack))) Loaded[library] = context.LoadFromStream(new MemoryStream(data));
-            return Loaded.GetValueOrDefault(name.Name);
+            Load(pack);
+            return Loaded.GetValueOrDefault(name.Name!);
         }
     };
 
-    static string InPackage(string pack) => Path.Combine(AppContext.BaseDirectory, pack + ".br");
+    static string NextToFolio(string file) => Path.Combine(AppContext.BaseDirectory, file);
 
-    /// <summary>The version is that of the PDF library, so the file stays valid until an upgrade of folio changes it.</summary>
-    static string AsianFile(Version pdf) => Path.Combine(AppPaths.Root, $"{Asian}-{pdf}.br");
+    static void Load(string pack)
+    {
+        foreach (var (library, data) in Unpack(File.ReadAllBytes(pack))) Loaded[library] = AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(data));
+    }
 
     static List<(string Name, byte[] Data)> Unpack(byte[] pack)
     {
@@ -56,32 +69,108 @@ public static class Libraries
         return libraries;
     }
 
-    /// <summary><c>folio --asian-pdf</c>: downloads the complete PDF library from the release of this version.</summary>
-    public static int AddAsianPdf(Version folio)
+    // --------------------------------------------------------------- add-ons
+    /// <summary>An add-on uses the code of folio, so it fits only the version that it was built with.</summary>
+    static string FileOf(string addOn) => Path.Combine(Folder, $"{addOn}-{Version}.br");
+
+    static bool Has(string addOn) => File.Exists(FileOf(addOn)) || (addOn == "pdf" && Has("asian-pdf"));
+
+    /// <summary>The files of an add-on from other versions of folio. Before 0.11 there was only one, under another name.</summary>
+    static List<string> Old(string addOn)
     {
-        var library = typeof(Libraries).Assembly.GetReferencedAssemblies().First(a => a.Name == "UglyToad.PdfPig");
-        var file = AsianFile(library.Version!);
-        if (File.Exists(file) || !File.Exists(InPackage("pdf")))
+        var files = Directory.Exists(Folder) ? Directory.GetFiles(Folder, addOn + "-*.br").Where(f => f != FileOf(addOn)).ToList() : [];
+        if (addOn == "asian-pdf") files.AddRange(Directory.GetFiles(AppPaths.Root, "pdf-asian-*.br"));
+        return files;
+    }
+
+    /// <summary>The reader in an add-on. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
+    public static IAddOn AddOn(string addOn)
+    {
+        lock (Loaded)
         {
-            Console.WriteLine("folio can already read PDFs in Chinese, Japanese and Korean");
-            return 0;
+            var library = AddOns.First(a => a.Name == addOn).Library;
+            if (!Loaded.ContainsKey(library))
+            {
+                var built = NextToFolio(library + ".dll");
+                if (File.Exists(built)) Loaded[library] = AssemblyLoadContext.Default.LoadFromAssemblyPath(built);
+                else
+                {
+                    var found = AddOns.Where(a => a.Library == library).Select(a => a.Name).FirstOrDefault(a => File.Exists(FileOf(a)) || Renew(a))
+                        ?? throw new BookException($"This needs the add-on {addOn}. Run: folio --get {addOn}") { AddOn = addOn };
+                    Load(FileOf(found));
+                    NoAsianPdf = found == "pdf";
+                }
+            }
+            return (IAddOn)Activator.CreateInstance(Loaded[library].GetType("Folio.AddOn")!)!;
         }
-        Console.WriteLine("Downloading the character maps for PDFs in Chinese, Japanese and Korean...");
+    }
+
+    /// <summary>After an upgrade of folio: the user has this add-on for the old version, so get the new one. One try, because there may be no network.</summary>
+    static bool Renew(string addOn)
+    {
+        if (Old(addOn).Count == 0 || !Renewed.Add(addOn)) return false;
+        try { Download(addOn); }
+        catch (BookException) { return false; }
+        return true;
+    }
+
+    /// <param name="from">A web address or a folder; the release of this version if it is null.</param>
+    public static void Download(string addOn, string? from = null)
+    {
+        from ??= Release;
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
-            var pack = http.GetByteArrayAsync($"{Upgrade.Downloads}v{folio}/{Asian}.br").GetAwaiter().GetResult();
-            // a damaged download, or one for another library, must not replace the one that works
-            if (!Unpack(pack).Any(l => l.Name == library.Name)) throw new InvalidDataException("the file is damaged");
+            var pack = Ebooks.IsUrl(from) ? http.GetByteArrayAsync($"{from}/folio-{addOn}.br").GetAwaiter().GetResult() : File.ReadAllBytes(Path.Combine(from, $"folio-{addOn}.br"));
+            // a damaged download must not replace an add-on that works
+            if (!Unpack(pack).Any(l => l.Name == AddOns.First(a => a.Name == addOn).Library)) throw new InvalidDataException("the file is damaged");
+            Directory.CreateDirectory(Folder);
+            var file = FileOf(addOn);
             File.WriteAllBytes(file + ".part", pack);
             File.Move(file + ".part", file, overwrite: true);
+            foreach (var old in Old(addOn)) File.Delete(old);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine("ERROR: could not add the character maps: " + e.Message);
+            throw new BookException($"Could not get the add-on {addOn}: {e.Message}", e);
+        }
+    }
+
+    /// <summary><c>folio --get NAME... [--from DIR]</c>: downloads add-ons; "all" is all of them, and without a name it lists them.</summary>
+    public static int Get(string[] args)
+    {
+        string? from = null;
+        if (args.Length >= 2 && args[^2] == "--from") (from, args) = (args[^1], args[..^2]);
+        if (args.Length == 0)
+        {
+            foreach (var a in AddOns) Console.WriteLine($"{a.Name,-11}{(Has(a.Name) ? "installed" : ""),-11}{a.Reads}");
+            Console.WriteLine("\nInstall: folio --get NAME... or folio --get all");
+            return 0;
+        }
+        if (args.FirstOrDefault(n => n != "all" && AddOns.All(a => a.Name != n)) is { } unknown)
+        {
+            Console.Error.WriteLine($"ERROR: no add-on {unknown}. The add-ons are: {string.Join(", ", AddOns.Select(a => a.Name))}, all");
             return 1;
         }
-        Console.WriteLine("Done. Open the PDF again.");
-        return 0;
+        int result = 0;
+        foreach (var name in args.Contains("all") ? AddOns.Select(a => a.Name).Where(n => n != "pdf") : args.Distinct())
+        {
+            if (from == null && Has(name))
+            {
+                Console.WriteLine($"{name}: already installed");
+                continue;
+            }
+            try
+            {
+                Download(name, from);
+                Console.WriteLine($"{name}: installed ({new FileInfo(FileOf(name)).Length / 1000} KB)");
+            }
+            catch (BookException e)
+            {
+                Console.Error.WriteLine("ERROR: " + e.Message);
+                result = 1;
+            }
+        }
+        return result;
     }
 }

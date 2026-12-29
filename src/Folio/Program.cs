@@ -28,11 +28,12 @@ public static class Program
           folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
-          folio --asian-pdf     add support for PDFs in Chinese, Japanese and Korean (1 MB download)
+          folio --get NAME...   install add-ons for more formats: web, pdf, asian-pdf, md, docs, or all
+          folio --get           list the add-ons
           folio --upgrade       install the latest version
           folio -v, --version
 
-        Formats: epub, fb2, fb2.zip, mobi, azw, azw3, pdf, docx, doc, md, html, txt, URL,
+        Formats: epub, fb2, fb2.zip, mobi, azw, azw3. With add-ons: pdf, docx, doc, md, html, txt, URL,
         and the types in Converters (config.json).
         Library keys: press ? in the library; reader keys: press ? in a book.
         Data and configuration: {0}
@@ -56,7 +57,6 @@ public static class Program
         }
         var version = Version.Parse(typeof(Program).Assembly.GetName().Version!.ToString(3));
         if (args.Length > 0 && args[0] is "--upgrade") return Upgrade.Run(version);
-        if (args.Length > 0 && args[0] is "--asian-pdf") return Libraries.AddAsianPdf(version);
 
         Config cfg;
         try { cfg = Config.Load(); }
@@ -94,6 +94,12 @@ public static class Program
                         catch (ArgumentException e) { return Fail(e.Message); }
                     }
                     break;
+                case "--get" or "--asian-pdf":
+                {
+                    int result = Libraries.Get(args[0] == "--get" ? args[1..] : ["asian-pdf"]); // --asian-pdf is the name before 0.11
+                    lib.ReadAgain();
+                    return result;
+                }
                 case "--folders":
                     foreach (var f in lib.Folders()) Console.WriteLine(f);
                     return 0;
@@ -343,6 +349,13 @@ public static class Program
         }
         catch (BookException e)
         {
+            if (e.AddOn is { } addOn && Offer(term, scr, cfg, addOn))
+            {
+                try { Libraries.Download(addOn); }
+                catch (BookException failed) { return failed.Message.Replace('\n', ' '); }
+                lib.ReadAgain();
+                return ReadBook(term, scr, cfg, lib, path);
+            }
             return e.Message.Replace('\n', ' ');
         }
         using (book)
@@ -360,5 +373,26 @@ public static class Program
             }
         }
         return null;
+    }
+
+    /// <summary>Ask to download the add-on that a book needs.</summary>
+    static bool Offer(Terminal term, Screen scr, Config cfg, string addOn)
+    {
+        Key k;
+        do
+        {
+            scr.Resize();
+            scr.Clear();
+            int mid = (scr.Rows - 1) / 2;
+            scr.Put(mid, 0, TextWidth.Center($"This needs the add-on {addOn}.", scr.Cols));
+            scr.Put(mid + 1, 0, TextWidth.Center($"Download it now? ({cfg.WindowKeys.First("Yes")} = yes)", scr.Cols));
+            scr.Flush();
+            k = term.ReadKey();
+        } while (k == Key.Resize);
+        if (!cfg.WindowKeys.Is("Yes", k)) return false;
+        scr.Clear();
+        scr.Put((scr.Rows - 1) / 2, 0, TextWidth.Center("downloading...", scr.Cols));
+        scr.Flush();
+        return true;
     }
 }

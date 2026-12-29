@@ -18,18 +18,35 @@ folio --tracker       print the reading tracker
 folio --export FILE   write all reading sessions to a CSV file
 folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
-folio --asian-pdf     add support for PDFs in Chinese, Japanese and Korean (1 MB download)
+folio --get all       install the add-ons for more formats (see Add-ons)
+folio --get           list the add-ons
 folio --upgrade       install the latest version
 ```
 
-Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8), PDF, DOCX, DOC, Markdown, HTML, TXT, URL.
+Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8). With add-ons: PDF, DOCX, DOC, Markdown, HTML, TXT, URL.
 Other types work through a converter, see [Converters](#converters-other-file-types).
+
+### Add-ons
+
+The package has only the ebook formats, so it stays small (0.5 MB). The other formats are add-ons:
+
+| Add-on | Formats | Download |
+| --- | --- | --- |
+| `web` | web pages, HTML files | 11 KB |
+| `pdf` | PDF | 0.4 MB |
+| `asian-pdf` | PDF, also in Chinese, Japanese and Korean. It contains `pdf`, so you do not need both | 1.1 MB |
+| `md` | Markdown | 0.1 MB |
+| `docs` | DOCX, DOC, TXT | 15 KB |
+
+`folio --get pdf md` installs add-ons, and `folio --get all` installs all of them. If you open a book that needs an add-on,
+folio asks if it should download it. The files are in `~/.folio/addons`, and you can delete them there.
+
+An add-on fits only its version of folio. After an upgrade, folio downloads the new version of an add-on when a file needs it.
 
 * **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and
   running titles. Columns, headings and lists are a guess, so a complex layout or a table can look wrong. The table of
   contents is the outline of the PDF. A scan has no text, so folio shows its pages as images.
-  Some PDFs in Chinese, Japanese or Korean need character maps, which are not in the package because of their size:
-  `folio --asian-pdf` downloads them once (1 MB).
+  Some PDFs in Chinese, Japanese or Korean need character maps, which only the add-on `asian-pdf` has.
 * **DOCX**: headings, lists, tables (one line per row), bold / italic / underline, footnotes and images.
 * **DOC** (Word 97-2003): the text, the headings and the tables. Save the file as DOCX to get the rest.
 * **Markdown**: also tables, task lists and images from the same folder. Folio does not load images from the web.
@@ -75,6 +92,7 @@ To install your own build:
 ```
 dotnet pack src\Folio -c Release -o nupkg
 dotnet tool update -g Folio.Reader --source nupkg
+folio --get all --from src\Folio\obj\Release\net10.0\libraries
 ```
 
 Or a self-contained exe that does not need .NET installed:
@@ -83,9 +101,9 @@ Or a self-contained exe that does not need .NET installed:
 ### Releases
 
 Increase `<Version>` in `Folio.csproj` and push it to `main`. GitHub Actions runs the tests, builds the package and
-publishes it as a release (`.github/workflows/release.yml`), with `pdf-asian.br` for `folio --asian-pdf`. A version that already has a release is skipped.
+publishes it as a release (`.github/workflows/release.yml`), with the add-ons for `folio --get`. A version that already has a release is skipped.
 
-`dotnet pack` runs `build/pack.cs`, which removes unused code from the libraries and compresses them. The
+`dotnet pack` runs `build/pack.cs`, which removes unused code from the libraries, and compresses them and the add-ons. The
 workflow runs the tests again with these libraries.
 
 ## Moving from epy / epyl
@@ -254,7 +272,7 @@ A converter is a program that prints a file as HTML or as text. Folio reads what
 
 You install the programs yourself. Folio runs the converter each time you open the book, and stops it after 5 minutes.
 The library shows the file name until you open the book. A converter for a type that folio knows, such as `pdf`, replaces
-folio's own reader for it. The rules for a command line are the same as in [Commands](#commands-your-own-programs).
+folio's own reader for it. HTML from a converter needs the add-on `web`, and text needs `docs`. The rules for a command line are the same as in [Commands](#commands-your-own-programs).
 
 ### `theme.json`: colors
 
@@ -376,8 +394,10 @@ src/Folio/
   Program.cs            CLI and the library ↔ reader loop
   Tui/                  terminal (VT, alt screen, input), screen buffer with frame diff, input line
   Text/                 HTML tokenizer, document model, line wrapping, character width
-  Formats/              the table of formats (Ebook.cs), EPUB, FB2, PDF, URL, MOBI/AZW/AZW3 (Formats/Mobi), and the rest in TextBook.cs
+  Formats/              the table of formats (Ebook.cs), EPUB, FB2, MOBI/AZW/AZW3 (Formats/Mobi), and the common part of documents (TextBook.cs)
   Reading/              reader, windows (contents, bookmarks, help), other programs (commands, converters, dictionary, images, TTS)
   Browser/              library, covers, tracker window, settings page
   Data/                 SQLite storage, config files, tracker, import from epy
+  Libraries.cs          loads the compressed libraries and the add-ons, folio --get
+src/AddOns/             Web, Pdf, Markdown and Docs: one project for each add-on
 ```

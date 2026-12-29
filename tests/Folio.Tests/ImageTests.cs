@@ -1,3 +1,4 @@
+using Folio.Browser;
 using Folio.Formats;
 using Folio.Reading;
 using Folio.Text;
@@ -59,6 +60,25 @@ public class ImageTests
         Assert.Equal((4, 2), Browser.RgbImage.SizeOf(webp));
         var img = Browser.RgbImage.Decode(webp)!;
         Assert.Equal((4, 2, Tui.Style.Rgb(255, 0, 0)), (img.Width, img.Height, img.Pixel(3, 1)));
+    }
+
+    [Theory]
+    [InlineData("png")]
+    [InlineData("jpg")]
+    [InlineData("gif")]
+    [InlineData("bmp")]
+    [InlineData("webp")]
+    public void An_image_that_is_cut_off_shows_its_first_part(string format)
+    {
+        var whole = File.ReadAllBytes(System.IO.Path.Combine(AppContext.BaseDirectory, "Samples", "picture." + format)); // red
+        foreach (var bytes in format == "bmp" ? [whole] : new[] { whole, whole[..(whole.Length * 9 / 10)] }) // the library refuses a BMP that is cut off
+        {
+            Assert.Equal((32, 48), RgbImage.SizeOf(bytes));
+            var img = RgbImage.Decode(bytes);
+            Assert.NotNull(img);
+            Assert.InRange(img.Data[(5 * 32 + 5) * 3], 100, 200);
+            Assert.InRange(img.Data[(5 * 32 + 5) * 3 + 1], 0, 80);
+        }
     }
 
     [Fact]

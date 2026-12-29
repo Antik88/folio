@@ -36,6 +36,13 @@ public class PdfTests
     }
 
     [Fact]
+    public void Chinese_text_uses_the_character_maps()
+    {
+        using var book = new PdfBook(Path.Combine(AppContext.BaseDirectory, "Samples", "chinese.pdf"));
+        Assert.Equal("你好 Latin", Assert.Single(book.LoadChapter(0).Blocks).Text);
+    }
+
+    [Fact]
     public void Narrow_spaces_split_words_but_letter_spacing_does_not()
     {
         var lines = Lines(("Die wichtigsten Logogramme des Deutschen", 50, 700, 0), ("Sperrsatz", 50, 600, 1.6));

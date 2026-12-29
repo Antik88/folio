@@ -5,6 +5,7 @@ using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.WordExtractor;
 using UglyToad.PdfPig.Exceptions;
+using UglyToad.PdfPig.Logging;
 using UglyToad.PdfPig.Outline;
 
 namespace Folio.Formats;
@@ -18,12 +19,13 @@ public sealed partial class PdfBook : HtmlEbook
     const int PagesPerChapter = 20, LongChapter = 50;
 
     readonly PdfDocument _pdf; // not thread-safe: lock it
+    readonly MissingFonts _missing = new();
     readonly List<int> _starts = [1];
 
     public PdfBook(string path)
     {
         Path = System.IO.Path.GetFullPath(path);
-        _pdf = OpenPdf(Path);
+        _pdf = OpenPdf(Path, _missing);
         Meta = MetaOf(_pdf);
 
         var nodes = new List<DocumentBookmarkNode>();
@@ -46,12 +48,23 @@ public sealed partial class PdfBook : HtmlEbook
             : _starts.Count > 1 ? _starts.Select((s, i) => new TocEntry($"Page {s}", i, null)).ToList() : [];
     }
 
-    static PdfDocument OpenPdf(string path)
+    static PdfDocument OpenPdf(string path, ILog? log = null)
     {
         // from memory, so that the file can be moved or deleted while it is open
-        try { return PdfDocument.Open(File.ReadAllBytes(path), new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true }); }
+        try { return PdfDocument.Open(File.ReadAllBytes(path), new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true, Logger = log ?? new MissingFonts() }); }
         catch (PdfDocumentEncryptedException e) { throw new BookException("The PDF has a password.", e); }
         catch (Exception e) when (e is not (IOException or UnauthorizedAccessException)) { throw new BookException("Damaged PDF: " + e.Message, e); }
+    }
+
+    /// <summary>The library leaves out the text of a font that it cannot read, and only writes a warning.</summary>
+    sealed class MissingFonts : ILog
+    {
+        public bool Any;
+        public void Warn(string message) => Any |= message.Contains("missing font");
+        public void Debug(string message) { }
+        public void Debug(string message, Exception e) { }
+        public void Error(string message) { }
+        public void Error(string message, Exception e) { }
     }
 
     public static BookMeta ReadMeta(string path)
@@ -113,7 +126,7 @@ public sealed partial class PdfBook : HtmlEbook
         public double Right = first.BoundingBox.Right;
     }
 
-    sealed record PageText(int Number, List<Line> Lines, List<(string src, double bottom)> Images, bool Failed);
+    sealed record PageText(int Number, List<Line> Lines, List<(string src, double bottom)> Images, bool Failed, bool MissingText = false);
 
     PageText Read(int number)
     {
@@ -121,6 +134,7 @@ public sealed partial class PdfBook : HtmlEbook
         {
             try
             {
+                _missing.Any = false;
                 var page = _pdf.GetPage(number);
                 var words = NearestNeighbourWordExtractor.Instance.GetWords(page.Letters).SelectMany(AtNarrowSpaces).Where(w => !string.IsNullOrWhiteSpace(w.Text)).ToList();
                 var lines = Columns(words).SelectMany(LinesOf).ToList();
@@ -128,7 +142,7 @@ public sealed partial class PdfBook : HtmlEbook
                 var images = page.GetImages().Select((im, i) => (im, src: $"pdf-{number}-{i}"))
                     .Where(x => x.im.BoundingBox.Width > page.Width / 8 && x.im.BoundingBox.Height > 40 && !x.im.IsImageMask)
                     .Select(x => (x.src, x.im.BoundingBox.Bottom)).ToList();
-                return new PageText(number, lines, images, false);
+                return new PageText(number, lines, images, false, _missing.Any);
             }
             catch (Exception) { return new PageText(number, [], [], true); } // one bad page must not hide the others
         }
@@ -314,6 +328,8 @@ public sealed partial class PdfBook : HtmlEbook
         bool Running(Line l) => PageNumber().IsMatch(l.Text) || repeated.Contains(Digits().Replace(l.Text, "#"));
 
         var html = new StringBuilder();
+        if (Libraries.NoAsianPdf && pages.Any(p => p.MissingText))
+            html.Append("<p>[Some text is missing here. If it is Chinese, Japanese or Korean, close folio and run: folio --asian-pdf]</p>\n");
         Part? open = null; // the last paragraph, which may continue on the next page
         void Close()
         {

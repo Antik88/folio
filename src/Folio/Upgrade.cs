@@ -6,6 +6,7 @@ namespace Folio;
 public static class Upgrade
 {
     const string Latest = "https://github.com/Antik88/folio/releases/latest";
+    public const string Downloads = "https://github.com/Antik88/folio/releases/download/";
     const string Scripts = "https://raw.githubusercontent.com/Antik88/folio/main/";
 
     public static int Run(Version current)

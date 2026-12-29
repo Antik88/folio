@@ -16,22 +16,41 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>folio</ToolCommandName>
     <PackageId>Folio.Reader</PackageId>
+    <!-- folio.pdb stays in bin for development, but not in the package -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <Description>Terminal ebook reader with a library browser and reading tracker</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Markdig" Version="1.8.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="11.0.1" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
-    <PackageReference Include="SkiaSharp" Version="4.159.0" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="3.0.5" />
+    <!-- 3.1 is the last version that builds without a license key. NuGet warns about its TIFF and histogram code, which
+         folio does not use and the package does not have, and about color profiles, which folio does not read. -->
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <PackageDownload Include="Microsoft.NET.ILLink.Tasks" Version="[10.0.16]" />
   </ItemGroup>
 
-  <!-- the image library brings 120 MB of debug symbols and rare Linux platforms -->
-  <Target Name="TrimNativeAssets" AfterTargets="ResolvePackageAssets">
+  <!-- the package gets the libraries trimmed and compressed: see Libraries.cs -->
+  <Target Name="PackLibraries" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' != 'true'">
+    <PropertyGroup>
+      <LibrariesDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)libraries/</LibrariesDir>
+      <ILLink>$(NuGetPackageRoot)microsoft.net.illink.tasks/10.0.16/tools/net/illink.dll</ILLink>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(LibrariesDir)references.txt" Lines="@(ReferencePath)" Overwrite="true" />
+    <Exec Command="dotnet run --file pack.cs -- &quot;$(LibrariesDir.TrimEnd('/'))&quot; &quot;$(ILLink)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(LibrariesDir)references.txt&quot;" WorkingDirectory="$(MSBuildProjectDirectory)/../../build" />
     <ItemGroup>
-      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(FullPath)', 'libSkiaSharp\.pdb$|(bionic|riscv64|loongarch64|musl-arm|linux-arm)[^\\/]*[\\/]native[\\/]libSkiaSharp')) And !$([System.Text.RegularExpressions.Regex]::IsMatch('%(FullPath)', 'linux-(musl-)?arm64'))" />
+      <!-- without folio.deps.json, .NET takes the libraries that are there and asks folio for the others -->
+      <PackedLibrary Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('UglyToad.')) Or $([System.String]::Copy('%(Filename)').StartsWith('SQLitePCLRaw.')) Or '%(Filename)' == 'SixLabors.ImageSharp' Or '%(Filename)' == 'Markdig' Or '%(Filename)' == 'Microsoft.Data.Sqlite' Or '%(Filename)%(Extension)' == 'folio.deps.json'" />
+      <ResolvedFileToPublish Remove="@(PackedLibrary)" />
+      <ResolvedFileToPublish Include="$(LibrariesDir)images.br" RelativePath="images.br" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(LibrariesDir)pdf.br" RelativePath="pdf.br" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(LibrariesDir)markdown.br" RelativePath="markdown.br" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(LibrariesDir)database.br" RelativePath="database.br" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
+    <!-- the package takes the whole folder, also files that an older build left there -->
+    <Delete Files="@(PackedLibrary->'$(PublishDir)%(Filename)%(Extension)')" />
   </Target>
 
 </Project>

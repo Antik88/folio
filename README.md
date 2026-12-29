@@ -231,6 +231,19 @@ the streak until it is over. `folio --export FILE` writes all sessions as CSV fo
   of reading, otherwise on all books, otherwise 200 words per minute. A jump, or a page that stays open for
   a long time, does not change the speed. The time appears after you open the book for the first time.
 
+### Sync: the same book on two computers
+
+Folio can share your progress through a folder that OneDrive, Dropbox, Syncthing or a similar program copies between your
+computers. It needs no login. Set `SyncFolder` in `config.json` (or with `,`) to this folder on each computer.
+
+If another computer has a newer position, folio shows both positions when you open the book, and asks which one you want.
+After `n` it does not ask again for that position. After `y` you continue there, with the total and the finished mark.
+
+* The book must be the same file on both computers. The name and the folder can be different.
+* Folio does not copy the books, the bookmarks and the reading time.
+* The library shows the progress of another computer only after you open the book and answer `y`.
+* Each computer writes one file, `folio-….json`. It contains the titles of your books and the addresses of web pages.
+
 ## Settings
 
 Each topic has its own file in `~/.folio` (the `FOLIO_HOME` variable changes the path;
@@ -285,6 +298,7 @@ For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIn
 | `LibrarySort` / `LibraryReverseSort` | recent / false | `recent`, `title`, `author`, `progress`, `added` |
 | `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
 | `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
+| `SyncFolder` | | a shared folder for the progress, see [Sync](#sync-the-same-book-on-two-computers) |
 | `RescanOnStart` | true | look for new books in the watched folders |
 | `ScanIgnore` | txt, md, markdown, html, htm | file types that a scan of the folders skips |
 | `Converters` | | commands that open other file types |

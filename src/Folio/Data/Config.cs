@@ -111,6 +111,9 @@ public sealed class Settings
     public bool Covers { get; set; } = true;
     public int CoverHeight { get; set; } = 16;
 
+    /// <summary>A folder that a program such as OneDrive or Syncthing copies to your other computers. Empty: no sync.</summary>
+    public string SyncFolder { get; set; } = "";
+
     // ---- terminal
     /// <summary>Use the 256-colour palette instead of 24-bit colour.</summary>
     public bool Colors256 { get; set; } = false;

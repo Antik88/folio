@@ -71,7 +71,7 @@ public sealed class Book
 public sealed record SessionRow(DateTime Started, double Seconds, double? ProgressStart, double? ProgressEnd);
 
 /// <summary>All of folio's state in one SQLite file: books, positions, bookmarks, sessions, folders.</summary>
-public sealed class Library : IDisposable
+public sealed partial class Library : IDisposable
 {
     public int MinSessionSeconds { get; set; } = 5;
     readonly Sqlite _db;
@@ -304,23 +304,30 @@ public sealed class Library : IDisposable
     public void SetOwnTags(string key, string tags) =>
         Exec("UPDATE books SET own_tags=$t WHERE key=$k", ("$t", string.Join(", ", Tags.Split(tags))), ("$k", key));
 
-    public void SetStatus(string key, string? status) =>
+    public void SetStatus(string key, string? status)
+    {
         Exec("UPDATE books SET status=$s, finished_at=$f WHERE key=$k",
             ("$s", status), ("$f", status == Status.Finished ? Now() : null), ("$k", key));
+        Publish(key);
+    }
 
     /// <summary>Start a book again. Bookmarks and recorded sessions stay: they are the user's history.</summary>
     public void ResetProgress(string key)
     {
         Exec("DELETE FROM reading_states WHERE key=$k", ("$k", key));
         Exec("UPDATE books SET status=NULL, finished_at=NULL, last_read=NULL, progress=NULL, total=NULL WHERE key=$k", ("$k", key));
+        Publish(key);
     }
 
     /// <summary>Lower the total to the current position, e.g. after a jump to the end.</summary>
-    public void ResetTotal(string key) =>
+    public void ResetTotal(string key)
+    {
         Exec("""
             UPDATE books SET total=progress,
                 finished_at=CASE WHEN status IS NULL AND COALESCE(progress, 0) < $t THEN NULL ELSE finished_at END WHERE key=$k
             """, ("$t", FinishedThreshold), ("$k", key));
+        Publish(key);
+    }
 
     /// <summary>Forget a book. Its recorded sessions stay: they are the user's history.</summary>
     public void DeleteBook(string key) => InTransaction(() =>

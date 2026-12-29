@@ -73,6 +73,8 @@ public sealed class ReaderView
     double _active;
     double _savedAt;
     ReadingState? _savedState;
+    ReadingState? _openedAt;
+    bool _moved; // a book that the user only opened has no new position for the other computers
     double? _progressAtStart;
     double? _total; // the furthest point reached
 
@@ -313,7 +315,7 @@ public sealed class ReaderView
         // a finished book has nothing left to read at its total, so reading it again continues at the last position
         if (_total is { } total && total > (_progressAtStart ?? 0) && total < _lib.FinishedThreshold) GoToTotal(total);
 
-        _savedState = State();
+        _savedState = _openedAt = State();
         try
         {
             _term.Idle = AutoSave;
@@ -325,6 +327,7 @@ public sealed class ReaderView
             Save();
             Tick();
             _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
+            Publish();
             _cts.Cancel();
             _images?.Dispose();
             _speaker?.Stop();
@@ -568,8 +571,17 @@ public sealed class ReaderView
     {
         _savedAt = _clock.Elapsed.TotalSeconds;
         _savedState = State();
-        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total, _progress == null ? null : _totalLetters); }
+        try
+        {
+            _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total, _progress == null ? null : _totalLetters);
+            Publish();
+        }
         catch (Exception) { }
+    }
+
+    void Publish()
+    {
+        if (_moved |= _lines.Count > 0 && State() != _openedAt) _lib.Publish(_key);
     }
 
     void ScrollDown(int count)

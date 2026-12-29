@@ -228,7 +228,8 @@ public sealed class MobiDocument
             Date: h.ExthString(106),
             Language: language,
             Format: h.IsKf8 ? "KF8" : "MOBI",
-            Identifier: identifier);
+            Identifier: identifier,
+            Tags: h.ExthStrings(105).ToList());
     }
 
     private static string? LocaleToLanguage(int locale)

@@ -20,6 +20,10 @@ public sealed class Book
     public required string Path;
     public string? Title;
     public string? Author;
+    /// <summary>From the file; a scan replaces them.</summary>
+    public List<string> FileTags = [];
+    public List<string> OwnTags = [];
+    public IEnumerable<string> Tags => OwnTags.Union(FileTags, StringComparer.CurrentCultureIgnoreCase);
     public long Size;
     public DateTime? Added;
     public string? StatusOverride;
@@ -93,7 +97,9 @@ public sealed class Library : IDisposable
                 last_read TEXT,
                 progress REAL,
                 total REAL,
-                letters INTEGER
+                letters INTEGER,
+                tags TEXT,
+                own_tags TEXT
             );
             CREATE TABLE IF NOT EXISTS reading_states (
                 key TEXT PRIMARY KEY,
@@ -125,6 +131,8 @@ public sealed class Library : IDisposable
             """);
         bool Has(string column) => Scalar<long>("SELECT COUNT(*) FROM pragma_table_info('books') WHERE name=$c", ("$c", column)) > 0;
         if (!Has("letters")) Exec("ALTER TABLE books ADD COLUMN letters INTEGER");
+        foreach (var column in new[] { "tags", "own_tags" })
+            if (!Has(column)) Exec($"ALTER TABLE books ADD COLUMN {column} TEXT");
         // databases from before the total: start it at the last position
         if (!Has("total"))
             InTransaction(() => Exec("ALTER TABLE books ADD COLUMN total REAL; UPDATE books SET total=progress;"));
@@ -253,20 +261,20 @@ public sealed class Library : IDisposable
 
     public bool NeedsMetadata(string path)
     {
-        using var rd = _db.Query("SELECT size, mtime, title FROM books WHERE key=$k", ("$k", PathKey(path)));
-        if (!rd.Read()) return true;
+        using var rd = _db.Query("SELECT size, mtime, tags FROM books WHERE key=$k", ("$k", PathKey(path)));
+        if (!rd.Read() || rd.IsNull(2)) return true; // no tags at all: from before folio read them
         var fi = new FileInfo(path);
         double mtime = rd.IsNull(1) ? 0 : rd.GetDouble(1);
         return rd.GetInt64(0) != fi.Length || Math.Abs(mtime - MTime(fi)) > 1;
     }
 
-    /// <summary>A new add-on can read files that had no title until now.</summary>
-    public void ReadAgain() => Exec("UPDATE books SET mtime=0 WHERE title IS NULL");
+    /// <summary>A new add-on can read files that had no title or tags until now.</summary>
+    public void ReadAgain() => Exec("UPDATE books SET mtime=0 WHERE title IS NULL OR tags=''");
 
     static double MTime(FileInfo fi) => (fi.LastWriteTimeUtc - DateTime.UnixEpoch).TotalSeconds;
 
     // --------------------------------------------------------------- books
-    public void UpsertBook(string path, string? title = null, string? author = null, bool unhide = false)
+    public void UpsertBook(string path, string? title = null, string? author = null, bool unhide = false, string? tags = null)
     {
         var key = PathKey(path);
         long size = 0;
@@ -278,19 +286,23 @@ public sealed class Library : IDisposable
             mtime = MTime(fi);
         }
         Exec("""
-            INSERT INTO books (key, path, title, author, size, mtime, added) VALUES ($k, $p, $t, $a, $s, $m, $now)
+            INSERT INTO books (key, path, title, author, size, mtime, added, tags) VALUES ($k, $p, $t, $a, $s, $m, $now, $tags)
             ON CONFLICT(key) DO UPDATE SET
                 path=excluded.path,
                 title=COALESCE(excluded.title, books.title),
                 author=COALESCE(excluded.author, books.author),
+                tags=COALESCE(excluded.tags, books.tags),
                 size=excluded.size,
                 mtime=excluded.mtime
-            """, ("$k", key), ("$p", path), ("$t", title), ("$a", author), ("$s", size), ("$m", mtime), ("$now", Now()));
+            """, ("$k", key), ("$p", path), ("$t", title), ("$a", author), ("$s", size), ("$m", mtime), ("$now", Now()), ("$tags", tags));
         if (unhide) Exec("UPDATE books SET hidden=0 WHERE key=$k", ("$k", key));
     }
 
     public void HideBook(string key) => Exec("UPDATE books SET hidden=1 WHERE key=$k", ("$k", key));
     public void UnhideBook(string key) => Exec("UPDATE books SET hidden=0 WHERE key=$k", ("$k", key));
+
+    public void SetOwnTags(string key, string tags) =>
+        Exec("UPDATE books SET own_tags=$t WHERE key=$k", ("$t", string.Join(", ", Tags.Split(tags))), ("$k", key));
 
     public void SetStatus(string key, string? status) =>
         Exec("UPDATE books SET status=$s, finished_at=$f WHERE key=$k",
@@ -339,7 +351,7 @@ public sealed class Library : IDisposable
         double usual = allSec >= EnoughSeconds ? allLetters / allSec : DefaultSpeed;
 
         var result = new List<Book>();
-        using (var rd = _db.Query($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total, letters FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
+        using (var rd = _db.Query($"SELECT key, path, title, author, size, added, status, finished_at, last_read, progress, total, letters, tags, own_tags FROM books{(includeHidden ? "" : " WHERE hidden=0")}"))
         {
             while (rd.Read())
             {
@@ -352,6 +364,8 @@ public sealed class Library : IDisposable
                     Path = path,
                     Title = Str(rd.GetValue(2)),
                     Author = Str(rd.GetValue(3)),
+                    FileTags = Tags.Split(Str(rd.GetValue(12))),
+                    OwnTags = Tags.Split(Str(rd.GetValue(13))),
                     Size = rd.IsNull(4) ? 0 : rd.GetInt64(4),
                     Added = ParseDt(rd.GetValue(5)),
                     StatusOverride = Str(rd.GetValue(6)),
@@ -393,7 +407,7 @@ public sealed class Library : IDisposable
     {
         Exec("INSERT OR REPLACE INTO reading_states VALUES ($k, $c, $w, $r, $p)",
             ("$k", key), ("$c", rs.Chapter), ("$w", rs.TextWidth), ("$r", rs.Row), ("$p", rs.RelPctg));
-        UpsertBook(path, Trim(meta.Title), Trim(meta.Creator));
+        UpsertBook(path, Trim(meta.Title), Trim(meta.Creator), tags: Tags.FromFile(meta.Tags));
         Exec("""
             UPDATE books SET last_read=$t, letters=COALESCE($l, letters), progress=COALESCE($p, progress),
                 total=NULLIF(MAX(COALESCE(total, -1), COALESCE($p, -1), COALESCE($total, -1)), -1) WHERE key=$k

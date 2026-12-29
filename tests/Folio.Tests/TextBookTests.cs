@@ -47,6 +47,17 @@ public sealed class TextBookTests : IDisposable
         Assert.DoesNotContain("light-", html);
     }
 
+    [Theory]
+    [InlineData("---\ntitle: x\ntags: [one, \"two words\"]\n---\ntext", "one, two words")]
+    [InlineData("---\r\ntags:\r\n  - one\r\n  - a/b\r\ndate: 1\r\n---\r\n", "one, a/b")]
+    [InlineData("tags: no\n\ntext #tag", "tag")]
+    [InlineData("# Title\nStatus: #finished #42 a#b [[Note#Part]] `#code`\n```\n#include\n```\n#дом", "finished, дом")]
+    public void TagsOfAMarkdownFile(string text, string tags)
+    {
+        Assert.Equal(tags, Folio.Data.Tags.FromFile(MarkdownFile.TagsOf(text, true)));
+        if (!text.StartsWith("---")) Assert.Empty(Folio.Data.Tags.FromFile(MarkdownFile.TagsOf(text, false)));
+    }
+
     [Fact]
     public void ReadsObsidianSyntax()
     {

@@ -730,6 +730,7 @@ public sealed class ReaderView
         Field("Format", m.Format);
         Field("Identifier", m.Identifier);
         Field("Source", m.Source);
+        Field("Tags", Tags.FromFile(m.Tags));
         sb.Append(" \n[Reading]\n");
         sb.Append($"Chapter: {CurrentChapter + 1}/{_docs.Length}\n");
         sb.Append($"Text width: {_width}\n");

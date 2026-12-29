@@ -309,6 +309,9 @@ public sealed class Fb2Book : IEbook
             Date: Val(Child(ti, "date")) ?? Val(Child(pub, "year")),
             Language: Val(Child(ti, "lang")),
             Format: "FB2",
-            Identifier: Val(Child(Child(desc, "document-info"), "id")) ?? Val(Child(pub, "isbn")));
+            Identifier: Val(Child(Child(desc, "document-info"), "id")) ?? Val(Child(pub, "isbn")),
+            // the genres are codes, for example sf_fantasy
+            Tags: ti?.Elements().Where(e => e.Name.LocalName == "genre").Select(e => e.Value.Replace('_', ' '))
+                .Append(Val(Child(ti, "keywords")) ?? "").ToList());
     }
 }

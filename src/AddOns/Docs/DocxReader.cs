@@ -52,7 +52,8 @@ sealed class DocxReader
 
         var core = Xml("docProps/core.xml");
         string? Core(string name) => core?.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim() is { Length: > 0 } v ? v : null;
-        Meta = new BookMeta(Title: Core("title"), Creator: Core("creator"), Description: Core("description"), Language: Core("language"));
+        Meta = new BookMeta(Title: Core("title"), Creator: Core("creator"), Description: Core("description"), Language: Core("language"),
+            Tags: [Core("category") ?? "", Core("keywords") ?? ""]);
     }
 
     public byte[]? Image(string src) => _files.GetValueOrDefault(src);

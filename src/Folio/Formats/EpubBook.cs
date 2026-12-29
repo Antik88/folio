@@ -251,9 +251,11 @@ public sealed class EpubBook : HtmlEbook
 
     static BookMeta ReadMeta(XDocument opf)
     {
+        List<string> All(string name) =>
+            opf.Descendants().Where(e => e.Name.LocalName == name && e.Name.NamespaceName.Contains("purl.org/dc")).Select(e => e.Value.Trim()).Where(v => v.Length > 0).ToList();
         string? Dc(string name)
         {
-            var els = opf.Descendants().Where(e => e.Name.LocalName == name && e.Name.NamespaceName.Contains("purl.org/dc")).Select(e => e.Value.Trim()).Where(v => v.Length > 0).ToList();
+            var els = All(name);
             if (els.Count == 0) return null;
             return name == "creator" ? string.Join(", ", els.Distinct()) : els[0];
         }
@@ -266,7 +268,8 @@ public sealed class EpubBook : HtmlEbook
             Language: Dc("language"),
             Format: Dc("format"),
             Identifier: Dc("identifier"),
-            Source: Dc("source"));
+            Source: Dc("source"),
+            Tags: All("subject"));
     }
 
     static readonly string[] ImageExts = [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"];

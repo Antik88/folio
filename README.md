@@ -130,7 +130,7 @@ a little differently than in epy.
 | `Ctrl-d` `Ctrl-u` `Ctrl-f` `Ctrl-b` | half a page / a page |
 | `H` `M` `L` | top / middle / bottom of the screen |
 | `l` `o` `Enter` | open |
-| `/` `n` `N` `Esc` | live search, next, previous, clear |
+| `/` `n` `N` `Esc` | live search (title, author, tags, file name), next, previous, clear |
 | `f` / `Tab` | filter: all → reading → unread → finished |
 | `s` / `S` | sort (recent, title, author, progress, added) / reverse order |
 | `i` | details panel |
@@ -142,9 +142,14 @@ a little differently than in epy.
 | `R` | reset progress (with confirmation; bookmarks and sessions stay) |
 | `dd` / `u` | remove from the list (progress is kept) / restore |
 | `D` | delete the book: file to the Recycle Bin, progress and bookmarks deleted (with confirmation; sessions stay) |
+| `T` | your own tags for the book, with commas between them |
 | `a` / `Ctrl-r` | add a folder / rescan |
-| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:N` `:import` `:export FILE` `:settings` |
+| `:` | `:q` `:add DIR` `:rmdir DIR` `:folders` `:rescan` `:sort NAME` `:filter NAME` `:tag NAME` `:tag` `:N` `:import` `:export FILE` `:settings` |
 | `q` `ZZ` | quit |
+
+Folio reads tags from the files: EPUB subjects, FB2 genres, MOBI subjects, PDF and DOCX keywords, and the `tags:` list at the
+start of a Markdown file (in an Obsidian vault also each `#tag`). `T` adds your own tags, and a new scan does not change them.
+`:tag fantasy` shows only the books with "fantasy" in a tag, `Esc` shows all books again, and `:tag` lists all tags.
 
 ## Reader (`?` inside)
 

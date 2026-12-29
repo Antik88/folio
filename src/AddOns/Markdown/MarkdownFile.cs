@@ -21,10 +21,26 @@ public static class MarkdownFile
     {
         path = Path.GetFullPath(path);
         var vault = VaultOf(path);
-        var md = Markdig.Markdown.ToHtml(FromObsidian(TextBook.DecodeText(File.ReadAllBytes(path)), vault != null), vault != null ? VaultMarkdown : Markdown);
+        var text = TextBook.DecodeText(File.ReadAllBytes(path));
+        var md = Markdig.Markdown.ToHtml(FromObsidian(text, vault != null), vault != null ? VaultMarkdown : Markdown);
         var html = Checkbox.Replace(CellEnd.Replace(md, "$0 | "), m => m.Value.Contains("checked") ? "☑" : "☐");
-        return new TextBook(path, html, new BookMeta(Title: TextBook.Title(html)), src => TextBook.LocalImage(path, src) ?? VaultImage(vault, src));
+        return new TextBook(path, html, new BookMeta(Title: TextBook.Title(html), Tags: TagsOf(text, vault != null)), src => TextBook.LocalImage(path, src) ?? VaultImage(vault, src));
     }
+
+    /// <summary>The list at the start of the file. In a vault also each #tag, elsewhere this can be text or code.</summary>
+    public static List<string> TagsOf(string text, bool vault)
+    {
+        text = text.ReplaceLineEndings("\n");
+        var start = FrontMatter.Match(text);
+        var tags = TagList.Match(start.Value).Groups["list"].Value.Split([',', '[', ']', '\n'])
+            .Select(t => t.Trim().TrimStart('-').Trim(' ', '"', '\'')).ToList();
+        if (vault) tags.AddRange(HashTag.Matches(ObsidianSyntax.Replace(text[start.Length..], " ")).Select(m => m.Value));
+        return tags;
+    }
+
+    static readonly Regex FrontMatter = new(@"\A---[ \t]*\n([\s\S]*?\n)?---[ \t]*(\n|\z)");
+    static readonly Regex TagList = new(@"^tags?:(?<list>[^\n]*(\n[ \t]*-[ \t][^\n]*)*)", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex HashTag = new(@"(?<!\S)#[\w/-]*[\p{L}_/-][\w/-]*"); // a number alone is not a tag
 
     /// <summary>Obsidian finds a picture by its name, wherever it is in the vault.</summary>
     static byte[]? VaultImage(string? vault, string src)

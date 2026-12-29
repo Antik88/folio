@@ -73,8 +73,8 @@ public sealed class LibraryView
         ("", "Opening"),
         ("Open", "read the book"),
         ("", "Search & view"),
-        ("Search", "search (title, author, file name), live as you type"), ("NextMatch", "next match"), ("PrevMatch", "previous match"),
-        ("ClearSearch", "clear search and count"),
+        ("Search", "search (title, author, tags, file name), live as you type"), ("NextMatch", "next match"), ("PrevMatch", "previous match"),
+        ("ClearSearch", "clear search and count, then the tag"),
         ("Filter", "filter: all → reading → unread → finished"), ("PrevFilter", "the same filters backwards"),
         ("Sort", "cycle sort order"), ("ReverseSort", "reverse sort order"),
         ("Details", "toggle the details panel"), ("Covers", "toggle book covers in the details panel"),
@@ -84,6 +84,7 @@ public sealed class LibraryView
         ("ResetProgress", "reset progress (asks first; bookmarks and sessions stay)"),
         ("Remove", "remove from list (progress kept)"), ("Undo", "undo the removal"),
         ("Delete", "delete the book: file, progress and bookmarks (asks first)"),
+        ("EditTags", "your own tags, with commas between them"),
         ("", "Library"),
         ("AddFolder", "add a folder to watch (scanned recursively)"), ("Rescan", "rescan watched folders"),
         ("Command", "commands, see below"), ("Redraw", "draw the screen again"), ("Help", "this help"), ("Quit", "quit"),
@@ -93,6 +94,7 @@ public sealed class LibraryView
 
          Commands
            :q  :add DIR  :rmdir DIR  :folders  :rescan  :sort NAME  :filter NAME  :N (go to book N)
+           :tag NAME (only books with this tag; Esc shows all)  :tag (list of all tags)
            :import (bring over epy's progress again)
            :export FILE (all reading sessions as CSV)  :settings
 
@@ -115,7 +117,7 @@ public sealed class LibraryView
     string _filter = "all", _sort = "recent";
     bool _reverse;
     int _cursor, _top;
-    string? _query;
+    string? _query, _tag;
     bool _queryBackward;
     bool _showInfo = true, _infoFull;
     string _count = "";
@@ -205,7 +207,7 @@ public sealed class LibraryView
     void RebuildView(string? keep = null)
     {
         keep ??= Current?.Key;
-        IEnumerable<Book> items = _books.Where(b => _filter == "all" || b.Status == _filter);
+        IEnumerable<Book> items = _books.Where(b => (_filter == "all" || b.Status == _filter) && (_tag == null || HasTag(b, _tag)));
         var min = DateTime.MinValue;
         items = _sort switch
         {
@@ -238,8 +240,8 @@ public sealed class LibraryView
         for (int i = 0; i < todo.Count; i++)
         {
             Flash($"Scanning {i + 1}/{todo.Count}: {Path.GetFileName(todo[i])}");
-            var (title, author) = Ebooks.ReadMetadata(todo[i]);
-            _lib.UpsertBook(todo[i], title, author);
+            var (title, author, tags) = Ebooks.ReadMetadata(todo[i]);
+            _lib.UpsertBook(todo[i], title, author, tags: tags);
         }
         Reload();
         Message = $"Scanned {targets.Count} file(s), {todo.Count} new or changed";
@@ -289,7 +291,7 @@ public sealed class LibraryView
         int done = _books.Count(b => b.Status == Status.Finished);
         double total = _books.Sum(b => b.TimeSpent);
         string left = $" folio  {_books.Count} books · {reading} reading · {done} finished · {Fmt.Dur(total)} read · today {TrackerView.Today(_tracker)}{(_tracker.Streak is > 0 and var st ? $" · streak {st}d" : "")}";
-        string right = $"{_filter} · {_sort}{(_reverse ? " ↑" : "")} ";
+        string right = $"{(_tag != null ? $"#{_tag} · " : "")}{_filter} · {_sort}{(_reverse ? " ↑" : "")} ";
         Put(0, 0, TextWidth.Fit(left, cols - TextWidth.Of(right)) + right, Header);
 
         int iw = InfoWidth;
@@ -378,6 +380,7 @@ public sealed class LibraryView
         if (b == null) return [("Nothing selected", Muted)];
         foreach (var l in TextWidth.Wrap(b.DisplayTitle, width).DefaultIfEmpty("")) outl.Add((l, new Style(Attr: Attr.Bold)));
         if (b.Author != null) foreach (var l in TextWidth.Wrap(b.Author, width)) outl.Add((l, Accent));
+        foreach (var l in TextWidth.Wrap(string.Join(", ", b.Tags), width)) outl.Add((l, Muted));
         outl.Add(("", default));
 
         string status = b.Exists ? b.Status : "file missing";
@@ -523,7 +526,9 @@ public sealed class LibraryView
 
     // ----------------------------------------------------------------- search
     static bool Matches(Book b, string q) =>
-        $"{b.DisplayTitle}\n{b.Author}\n{b.FileName}".Contains(q, StringComparison.OrdinalIgnoreCase);
+        $"{b.DisplayTitle}\n{b.Author}\n{b.FileName}\n{string.Join('\n', b.Tags)}".Contains(q, StringComparison.OrdinalIgnoreCase);
+
+    static bool HasTag(Book b, string tag) => b.Tags.Any(t => t.Contains(tag, StringComparison.CurrentCultureIgnoreCase));
 
     bool Search(bool forward, int? start = null, bool skipCurrent = true)
     {
@@ -624,6 +629,22 @@ public sealed class LibraryView
             case "filter" when Filters.Contains(arg):
                 SetFilter(arg);
                 break;
+            case "tag" or "tags" when arg.Length == 0:
+            {
+                var tags = _books.SelectMany(b => b.Tags).GroupBy(t => t, StringComparer.CurrentCultureIgnoreCase)
+                    .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase).Select(g => $"{g.Count(),4}  {g.Key}").ToList();
+                Popup("Tags", tags.Count > 0 ? tags : [$"(none) — press {_keys.First("EditTags")} on a book to add your own"]);
+                break;
+            }
+            case "tag" or "tags":
+                arg = arg.TrimStart('#');
+                if (!_books.Any(b => HasTag(b, arg))) Message = $"No book has the tag {arg}";
+                else
+                {
+                    _tag = arg;
+                    RebuildView();
+                }
+                break;
             case "help" or "h":
                 Popup("Help", HelpLines());
                 break;
@@ -688,7 +709,6 @@ public sealed class LibraryView
                 Clamp();
                 continue;
             }
-            bool hadMessage = Message.Length > 0;
             Message = "";
 
             // count prefix (0 only continues a count)
@@ -746,7 +766,12 @@ public sealed class LibraryView
                     for (int i = 0; i < n; i++) Search(forward);
                     break;
                 case "ClearSearch":
-                    if (hadMessage || _query != null) _query = null;
+                    if (_query != null) _query = null;
+                    else if (_tag != null)
+                    {
+                        _tag = null;
+                        RebuildView();
+                    }
                     break;
                 case "Filter":
                     _top = 0;
@@ -809,6 +834,7 @@ public sealed class LibraryView
                     break;
                 }
                 case "Delete": DeleteCurrent(); break;
+                case "EditTags": EditTags(); break;
                 case "Undo":
                     if (_undo.Count > 0)
                     {
@@ -859,6 +885,15 @@ public sealed class LibraryView
             Message = $"Finished: {b.DisplayTitle}";
         }
         Reload();
+    }
+
+    void EditTags()
+    {
+        var b = Current;
+        if (b == null || Ask("Your tags: ", string.Join(", ", b.OwnTags), backspaceCancels: false) is not { } text) return;
+        _lib.SetOwnTags(b.Key, text);
+        Reload();
+        Message = $"Tags saved: {b.DisplayTitle}";
     }
 
     void DeleteCurrent()

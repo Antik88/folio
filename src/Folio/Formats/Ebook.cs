@@ -32,6 +32,15 @@ public interface IAddOn
     BookMeta? ReadMeta(string path);
 }
 
+/// <summary>The add-on opds: a list of an OPDS catalog in the terminal.</summary>
+public interface ICatalog
+{
+    /// <param name="args">An address of a catalog, words to search for, both or nothing.</param>
+    /// <param name="folder">Where the books go.</param>
+    /// <param name="added">Gets the path of each downloaded book.</param>
+    int Run(string[] args, string folder, TextReader input, TextWriter output, Action<string> added);
+}
+
 public static class Ebooks
 {
     /// <summary>One kind of file. Meta and Cover read only what the library needs; without them it shows the file name.</summary>

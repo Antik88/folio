@@ -2,6 +2,7 @@
   <Project Path="Docs/Folio.Docs.csproj" />
   <Project Path="Images/Folio.Images.csproj" />
   <Project Path="Markdown/Folio.Markdown.csproj" />
+  <Project Path="Opds/Folio.Opds.csproj" />
   <Project Path="Pdf/Folio.Pdf.csproj" />
   <Project Path="Web/Folio.Web.csproj" />
 </Solution>

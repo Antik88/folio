@@ -18,6 +18,8 @@ main() {
         "https://github.com/Antik88/folio/releases/download/v$version/Folio.Reader.$version.nupkg"
     # --source, not --add-source: a package with the same name on nuget.org must not win
     dotnet tool update -g Folio.Reader --version "$version" --source "$dir"
+    # the add-ons of the old version do not fit the new one
+    "${DOTNET_CLI_HOME:-$HOME}/.dotnet/tools/folio" --get installed
 }
 
 main

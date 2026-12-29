@@ -21,6 +21,7 @@ public static class Libraries
         ("pdf", "Folio.Pdf", "PDF"),
         ("md", "Folio.Markdown", "Markdown"),
         ("docs", "Folio.Docs", "DOCX, DOC, TXT"),
+        ("opds", "Folio.Opds", "online catalogs (folio --catalog)"),
     ];
 
     static readonly Dictionary<string, Assembly> Loaded = new();
@@ -74,7 +75,7 @@ public static class Libraries
         return files;
     }
 
-    /// <summary>The class Folio.AddOn in an add-on: an IAddOn, or an IImages for images. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
+    /// <summary>The class Folio.AddOn in an add-on: an IAddOn, an IImages for images, or an ICatalog for opds. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
     public static IAddOn AddOn(string addOn) => AddOn<IAddOn>(addOn);
 
     public static T AddOn<T>(string addOn)
@@ -135,7 +136,8 @@ public static class Libraries
         }
     }
 
-    /// <summary><c>folio --get NAME... [--from DIR]</c>: downloads add-ons; "all" is all of them, and without a name it lists them.</summary>
+    /// <summary><c>folio --get NAME... [--from DIR]</c>: downloads add-ons; "all" is all of them, and without a name it lists them.
+    /// "installed" is what the user had for another version: the install scripts call it after an upgrade.</summary>
     public static int Get(string[] args)
     {
         string? from = null;
@@ -146,13 +148,16 @@ public static class Libraries
             Console.WriteLine("\nInstall: folio --get NAME... or folio --get all");
             return 0;
         }
-        if (args.FirstOrDefault(n => n != "all" && AddOns.All(a => a.Name != n)) is { } unknown)
+        if (args.FirstOrDefault(n => n is not ("all" or "installed") && AddOns.All(a => a.Name != n)) is { } unknown)
         {
             Console.Error.WriteLine($"ERROR: no add-on {unknown}. The add-ons are: {string.Join(", ", AddOns.Select(a => a.Name))}, all");
             return 1;
         }
         int result = 0;
-        foreach (var name in args.Contains("all") ? AddOns.Select(a => a.Name).Where(n => n != "pdf") : args.Distinct())
+        var names = args.Contains("all") ? AddOns.Select(a => a.Name).Where(n => n != "pdf")
+            : args.Contains("installed") ? AddOns.Select(a => a.Name).Where(n => Had(n) && !Has(n)).Union(args.Where(n => n != "installed"))
+            : args.Distinct();
+        foreach (var name in names)
         {
             if (from == null && Has(name))
             {

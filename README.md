@@ -14,13 +14,14 @@ folio --add D:\Books  watch a folder (recursively)
 folio --folders       list of folders
 folio -r              reading history
 folio -d PATH         print the text of a book
+folio --catalog kafka search Project Gutenberg and download books (see Catalogs)
 folio --tracker       print the reading tracker
 folio --export FILE   write all reading sessions to a CSV file
 folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
 folio --get all       install the add-ons for pictures and more formats (see Add-ons)
 folio --get           list the add-ons
-folio --upgrade       install the latest version
+folio --upgrade       install the latest version, also of your add-ons
 ```
 
 Formats: EPUB (2 and 3), FB2, FB2.ZIP, MOBI, AZW, AZW3 (KF8). With add-ons: PDF, DOCX, DOC, Markdown, HTML, TXT, URL.
@@ -38,11 +39,13 @@ The package has only the ebook formats, so it stays small (0.13 MB). Pictures an
 | `asian-pdf` | PDF, also in Chinese, Japanese and Korean. It contains `pdf`, so you do not need both | 1.1 MB |
 | `md` | Markdown | 0.1 MB |
 | `docs` | DOCX, DOC, TXT | 15 KB |
+| `opds` | online catalogs of books, see [Catalogs](#catalogs) | 12 KB |
 
 `folio --get pdf md` installs add-ons, and `folio --get all` installs all of them. If you open a book that needs an add-on,
 folio asks if it should download it. The files are in `~/.folio/addons`, and you can delete them there.
 
-An add-on fits only its version of folio. After an upgrade, folio downloads the new version of an add-on when a file needs it.
+An add-on fits only its version of folio. `folio --upgrade` also downloads the new version of each add-on that you have.
+If a download fails, run `folio --upgrade` again, or folio tries again when a file needs the add-on.
 Before 0.12 the images were in the package. If folio already has covers, it downloads `images` by itself.
 
 * **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and
@@ -69,6 +72,21 @@ Books with DRM do not open.
 From a web page, folio shows only the article: no menus, cookie banners, share buttons, related links,
 comments or footers (a small version of the scoring in Mozilla Readability). If it finds no article, it
 shows the whole page. It does not run JavaScript, so a page that loads its text by script stays empty.
+
+### Catalogs
+
+`folio --catalog` needs the add-on `opds`. It prints a numbered list of an online catalog (OPDS 1) and waits for your answer:
+
+```
+folio --catalog                                   Project Gutenberg
+folio --catalog kafka                             search it
+folio --catalog http://localhost:8080/opds        another catalog, for example the content server of Calibre
+folio --catalog http://localhost:8080/opds kafka  search that catalog
+```
+
+Type the number of a category to open it, or the number of a book to download it. `/words` searches, `n` shows the next page,
+`b` goes back and `q` quits. Folio takes the best format (EPUB, then AZW3, MOBI, FB2 and PDF), saves the book in `~/.folio/books`
+and adds it to the library. Catalogs that need a login do not work.
 
 ## Installation
 
@@ -189,6 +207,9 @@ truecolor: `"Colors256": true` or `FOLIO_COLORS=256`.
   finds the whole word.
 * `!` (read aloud, Windows) uses a voice for the language of the book if one is installed. Cyrillic text
   without such a voice gets a Russian voice.
+* The voices of Google also work: install `gtts-cli` (`pip install gTTS`) and `mpv`, and set `PreferredTTSEngine` to `gtts-mpv`.
+  They need the internet, and `gtts-cli` sends the text of each page to Google. Without `PreferredTTSEngine`, folio uses them only
+  if it finds no other engine. For another language than the one of the book: `"TTSEngineArgs": ["-l", "ru"]`.
 * Characters typed with AltGr on a German keyboard work in searches and commands.
 
 ## Reading tracking
@@ -249,7 +270,7 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `ShowProgressIndicator` | true | total and current progress in the reader (`s`) |
 | `AutosaveSeconds` | 30 | how often the position is saved while a book is open |
 | `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
-| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave` |
+| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave`, `gtts-mpv` |
 
 For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIndent": 3`.
 

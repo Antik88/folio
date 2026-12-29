@@ -125,7 +125,9 @@ public static partial class External
         d.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ? ".jpg"
         : d.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? ".png"
         : d.StartsWith("GIF87a"u8) || d.StartsWith("GIF89a"u8) ? ".gif"
-        : d.StartsWith("BM"u8) ? ".bmp"
+        // "BM" alone is too weak: also check the size of the header that follows
+        : d.Length >= 18 && d.StartsWith("BM"u8)
+          && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(d[14..]) is 12 or 40 or 52 or 56 or 64 or 108 or 124 ? ".bmp"
         : d.Length >= 12 && d.StartsWith("RIFF"u8) && d[8..12].SequenceEqual("WEBP"u8) ? ".webp"
         : null;
 

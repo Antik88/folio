@@ -17,6 +17,7 @@ public sealed class Line
     public int MarkerLetters; // letters of a list marker: not book text, so not progress
     public bool Code; // part of a code panel
     public bool Continues; // the previous line of code was too long and goes on here
+    public bool SplitsWord; // the last word goes on in the next line
     public int Chapter; // chapter it came from (matters when chapters are joined)
 
     public Line(string text, TextStyle[]? styles, LineKind kind)
@@ -95,10 +96,10 @@ public sealed class Layout
                     break;
                 }
                 case BlockKind.Heading:
-                    foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, "", ""))
+                    foreach (var (text, styles, splits) in Wrap(b.Text, b.Styles, width, "", ""))
                     {
                         int pad = set.HeadingAlign == Data.HeadingAlign.Left ? 0 : Math.Max(0, (width - TextWidth.Of(text)) / 2);
-                        Add(new Line(new string(' ', pad) + text, Shift(styles, pad, text.Length), LineKind.Heading));
+                        Add(new Line(new string(' ', pad) + text, Shift(styles, pad, text.Length), LineKind.Heading) { SplitsWord = splits });
                     }
                     break;
                 case BlockKind.Pre:
@@ -129,9 +130,9 @@ public sealed class Layout
                     }
                     else first = new string(' ', Math.Clamp(set.ParagraphIndent, 0, width / 4));
                     int markerLetters = Document.CountLetters(first);
-                    foreach (var (text, styles) in Wrap(b.Text, b.Styles, width, first, rest))
+                    foreach (var (text, styles, splits) in Wrap(b.Text, b.Styles, width, first, rest))
                     {
-                        Add(new Line(text, styles, LineKind.Text) { MarkerLetters = markerLetters });
+                        Add(new Line(text, styles, LineKind.Text) { MarkerLetters = markerLetters, SplitsWord = splits });
                         markerLetters = 0;
                     }
                     break;
@@ -195,9 +196,9 @@ public sealed class Layout
     /// Greedy word wrap by display width. Styles travel with the characters;
     /// line-break spaces are dropped. Long words are split (after a hyphen when possible).
     /// </summary>
-    public static List<(string text, TextStyle[]? styles)> Wrap(string text, TextStyle[]? styles, int width, string firstPrefix, string restPrefix)
+    public static List<(string text, TextStyle[]? styles, bool splitsWord)> Wrap(string text, TextStyle[]? styles, int width, string firstPrefix, string restPrefix)
     {
-        var result = new List<(string, TextStyle[]?)>();
+        var result = new List<(string, TextStyle[]?, bool)>();
         var line = new StringBuilder();
         var lstyles = new List<TextStyle>();
         int lw = 0;
@@ -212,10 +213,10 @@ public sealed class Layout
             lw = TextWidth.Of(prefix);
         }
 
-        void Emit()
+        void Emit(bool splitsWord = false)
         {
             string s = line.ToString().TrimEnd(' ');
-            result.Add((s, styles == null ? null : lstyles.GetRange(0, s.Length).ToArray()));
+            result.Add((s, styles == null ? null : lstyles.GetRange(0, s.Length).ToArray(), splitsWord));
             prefix = restPrefix;
             StartLine();
         }
@@ -275,7 +276,7 @@ public sealed class Layout
                 {
                     Append(ws - 1, ws);
                     AppendCut(ws, cut);
-                    Emit();
+                    Emit(splitsWord: true);
                     lineHasWord = false;
                     i = cut;
                     goto restOfWord; // the rest of the word goes on the fresh line
@@ -305,7 +306,7 @@ public sealed class Layout
                     int cut = HyphenCut(text, start, end, room);
                     if (cut <= start) cut = CutAt(text, start, end, Math.Max(1, room));
                     AppendCut(start, cut);
-                    Emit();
+                    Emit(splitsWord: true);
                     lineHasWord = false;
                     start = cut;
                 }

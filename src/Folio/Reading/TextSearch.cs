@@ -31,10 +31,10 @@ public static class TextSearch
                 int lead = goesOn ? Layout.CodePad : s.Length - s.TrimStart(' ').Length; // indentation is not part of the text
                 bool split = s.EndsWith(Layout.SoftBreak, StringComparison.Ordinal);
                 int len = s.Length - lead - (split ? 2 : 0); // the dash of a split word is not text either
-                if (text.Length > 0 && !joined && !goesOn && !SplitAtHyphen(text, s, lead)) text.Append(' ');
+                if (text.Length > 0 && !joined && !goesOn) text.Append(' ');
                 segs.Add((text.Length, r, lead, len));
                 text.Append(s, lead, len);
-                joined = split;
+                joined = lines[r].SplitsWord;
                 r++;
             }
             while (r < lines.Count && lines[r].Kind == kind && kind is LineKind.Text or LineKind.Heading);
@@ -56,9 +56,4 @@ public static class TextSearch
         }
         return hits;
     }
-
-    /// <summary>Layout splits "well-known" after the hyphen: join such lines without a space.</summary>
-    static bool SplitAtHyphen(StringBuilder text, string next, int lead) =>
-        text.Length > 1 && text[^1] is '-' or '\u2010' && char.IsLetterOrDigit(text[^2])
-        && lead < next.Length && char.IsLetterOrDigit(next[lead]);
 }

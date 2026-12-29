@@ -27,6 +27,22 @@ public class ReaderTests
     }
 
     [Theory]
+    [InlineData("<p>{0}</p>")]
+    [InlineData("<h1>{0}</h1>")]
+    public void Search_finds_text_without_spaces_that_wraps(string format)
+    {
+        var hit = Assert.Single(Find(string.Format(format, "一二三四五六七八九十天地玄黄"), "九十天地", 20)); // 10 characters per line
+        Assert.Equal(2, hit.Parts.Count);
+    }
+
+    [Fact]
+    public void Search_knows_a_split_word_from_a_hyphen_before_a_space()
+    {
+        Assert.Single(Find("<p>a well-known fact</p>", "well-known", 8));
+        Assert.Single(Find("<p>the pre- and post</p>", "pre- and", 8));
+    }
+
+    [Theory]
     [InlineData(0, 0)]
     [InlineData(30, 0)]  // the first page ends here
     [InlineData(40, 1)]
@@ -46,6 +62,13 @@ public class ReaderTests
     [InlineData(new byte[] { (byte)'<', (byte)'s', (byte)'v', (byte)'g' }, null)] // can hold scripts
     [InlineData(new byte[0], null)]
     public void Only_real_pictures_are_opened(byte[] data, string? ext) => Assert.Equal(ext, External.ImageExtension(data));
+
+    [Fact]
+    public void A_bitmap_needs_more_than_its_two_letters()
+    {
+        Assert.Equal(".bmp", External.ImageExtension(Convert.FromHexString("424D00000000000000003600000028000000")));
+        Assert.Null(External.ImageExtension("BM & start calc.exe & rem padding"u8));
+    }
 
     [Theory]
     [InlineData("be", "be")]

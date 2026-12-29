@@ -134,7 +134,7 @@ public static class Program
     }
 
     /// <summary>epy's argument rules: a file, a URL, a history number or a pattern.</summary>
-    static string? Resolve(Lib lib, string[] args)
+    public static string? Resolve(Lib lib, string[] args)
     {
         if (args.Length == 1)
         {
@@ -157,13 +157,24 @@ public static class Program
                 }
                 return Path.GetFullPath(a);
             }
-            if (Ebooks.IsSupported(a) || a.Contains('/') || a.Contains('\\'))
+            if (a.Contains('/') || a.Contains('\\'))
             {
                 Console.Error.WriteLine($"ERROR: file not found: {a}");
                 return null;
             }
         }
+        // a mistyped option or path must not open a book that only looks similar; "title - author" is a pattern
+        if (args.FirstOrDefault(a => a.StartsWith('-') && (a.Length > 1 || args.Length == 1)) is { } option)
+        {
+            Console.Error.WriteLine($"ERROR: unknown option: {option} (see folio --help)");
+            return null;
+        }
         var pattern = string.Join(' ', args);
+        if (Ebooks.IsSupported(pattern))
+        {
+            Console.Error.WriteLine($"ERROR: file not found: {pattern}");
+            return null;
+        }
         var match = FuzzyMatch(lib.History(), pattern);
         if (match != null) return match.Path;
         Console.Error.WriteLine("ERROR: Found no matching ebook from history.");

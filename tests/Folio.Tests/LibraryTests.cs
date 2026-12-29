@@ -28,6 +28,24 @@ public sealed class LibraryTests : IDisposable
         return p;
     }
 
+    [Theory]
+    [InlineData(true, "chapaev")]
+    [InlineData(true, "chapayev")]
+    [InlineData(true, "1")]
+    [InlineData(true, "void", "-", "pelevin")]
+    [InlineData(false, "-")]
+    [InlineData(false, "--chapaev")]
+    [InlineData(false, "chapaev", "--foo")]
+    [InlineData(false, "chapaef.epub")]
+    [InlineData(false, "books/chapaev")]
+    [InlineData(false, "books/chapaev", "and", "void.epub")]
+    public void Wrong_options_and_paths_do_not_open_a_similar_book(bool opens, params string[] args)
+    {
+        var path = Book("chapaev.epub");
+        _lib.SaveReadingState(Library.PathKey(path), path, new ReadingState(0, 80, 0), 0.1, new Formats.BookMeta("Chapaev and Void", "Pelevin"));
+        Assert.Equal(opens ? path : null, Program.Resolve(_lib, args));
+    }
+
     [Fact]
     public void Status_follows_progress_and_overrides()
     {

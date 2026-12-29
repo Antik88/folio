@@ -49,8 +49,9 @@ public sealed class AddOnTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "pdf-asian-0.1.16.0.br")));
 
         Pack("docs", "Folio.Docs");
+        Pack("opds", "Folio.Opds");
         Assert.Equal(0, Folio("--get", "all", "--from", _dir).Code);
-        Assert.Equal(["asian-pdf", "docs", "images", "md", "web"], Names());
+        Assert.Equal(["asian-pdf", "docs", "images", "md", "opds", "web"], Names());
         Assert.Contains("pdf: already installed", Folio("--get", "pdf").Output);
         Assert.Equal(1, Folio("--get", "nothing").Code);
     }

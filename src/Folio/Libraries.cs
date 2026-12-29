@@ -21,6 +21,7 @@ public static class Libraries
         ("pdf", "Folio.Pdf", "PDF"),
         ("md", "Folio.Markdown", "Markdown"),
         ("docs", "Folio.Docs", "DOCX, DOC, TXT"),
+        ("opds", "Folio.Opds", "online catalogs (folio --catalog)"),
     ];
 
     static readonly Dictionary<string, Assembly> Loaded = new();
@@ -74,7 +75,7 @@ public static class Libraries
         return files;
     }
 
-    /// <summary>The class Folio.AddOn in an add-on: an IAddOn, or an IImages for images. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
+    /// <summary>The class Folio.AddOn in an add-on: an IAddOn, an IImages for images, or an ICatalog for opds. Throws a <see cref="BookException"/> with the name of the add-on if it is not there.</summary>
     public static IAddOn AddOn(string addOn) => AddOn<IAddOn>(addOn);
 
     public static T AddOn<T>(string addOn)

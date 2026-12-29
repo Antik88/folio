@@ -28,6 +28,8 @@ public static class AppPaths
 
     public static string Database => Path.Combine(Root, "folio.db");
     public static string Covers => Path.Combine(Root, "covers");
+    /// <summary>Books from a catalog.</summary>
+    public static string Books => Path.Combine(Root, "books");
 
     /// <summary>epy's data directory, if there is one.</summary>
     public static string? EpyDir

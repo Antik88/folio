@@ -24,11 +24,13 @@ public static class Program
           folio --folders       list watched folders
           folio -r, --history   print the reading history
           folio -d, --dump X    print the text of a book (X: path, number or pattern)
+          folio --catalog [WORDS]      list Project Gutenberg, or search it, and download books
+          folio --catalog URL [WORDS]  the same for another OPDS catalog, such as Calibre
           folio --tracker       print the reading tracker (goal, streak, calendar, totals)
           folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
-          folio --get NAME...   install add-ons: images, web, pdf, asian-pdf, md, docs, or all
+          folio --get NAME...   install add-ons: images, web, pdf, asian-pdf, md, docs, opds, or all
           folio --get           list the add-ons
           folio --upgrade       install the latest version, also of your add-ons
           folio -v, --version
@@ -100,6 +102,16 @@ public static class Program
                     lib.ReadAgain();
                     return result;
                 }
+                case "--catalog":
+                    try
+                    {
+                        return Libraries.AddOn<ICatalog>("opds").Run(args[1..], AppPaths.Books, Console.In, Console.Out, path =>
+                        {
+                            var (title, author) = Ebooks.ReadMetadata(path);
+                            lib.UpsertBook(path, title, author, unhide: true);
+                        });
+                    }
+                    catch (BookException e) { return Fail(e.Message); }
                 case "--folders":
                     foreach (var f in lib.Folders()) Console.WriteLine(f);
                     return 0;

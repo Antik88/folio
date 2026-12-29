@@ -21,6 +21,7 @@ public sealed class Keymap
         ("ShowHideProgress", "s"), ("MarkPosition", "m"), ("JumpToPosition", "`"), ("AddBookmark", "b"),
         ("ShowBookmarks", "B"), ("Quit", "q <Esc> <C-c>"), ("Help", "? <F1>"), ("SwitchColor", "c"), ("TTSToggle", "!"),
         ("DoubleSpreadToggle", "D"), ("ResetTotal", "r"), ("ResetProgress", "R"), ("Redraw", "<C-l>"),
+        ("BoldWordStarts", "w"), ("FocusMode", "F"),
     ];
 
     public static readonly (string Action, string Default)[] Library =

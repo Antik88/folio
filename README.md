@@ -178,9 +178,15 @@ The keys are the same as in epy: `j`/`k` line, `h`/`l`/space/arrows page, `Ctrl-
 half a screen, `H`/`L` previous/next chapter, `g`/`G` start/end of the chapter, `t`
 table of contents, `/` regular expression search (`n`/`N` continue through the book), `b`/`B`
 bookmarks, `m`+digit / `` ` ``+digit set a mark / jump to it, `+`/`-`/`=` text width
-(`60=` — exactly 60), `D` two columns, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` progress on / off,
+(`60=` — exactly 60), `D` two columns, `w` bold word starts, `F` focus mode, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` progress on / off,
 `o` open an image, `d` dictionary (sdcv/dict/wkdict), `!` read aloud, `M` metadata,
 `q`/`Esc` back to the library. You can put a count before a command (`5j`, `3l`).
+
+`w` prints the start of each word in bold: "**rea**ding **i**s **eas**ier". Some people find such text easier to follow.
+It does not change headings, code, and languages without spaces between the words. The terminal must show bold text.
+
+`F` makes all paragraphs dim except the current one. `j` and `k` then go to the next and the previous paragraph, and the page
+moves when it is necessary. After a page turn or a jump, the first paragraph of the page is the current one.
 
 The top right corner shows two values. `total` is the furthest point that you reached, and it does not go down
 when you go back. `now` is the current page. `r` sets the total to the current position, for example after a jump
@@ -262,7 +268,7 @@ and stops. It does not overwrite that file.
 * To add or remove a color theme, edit `theme.json`.
 
 Folio remembers the view that you choose with a key: the filter, the sort order, the details panel and the covers in
-the library, and the color theme, the two columns and the progress in the reader. It writes only that value into the file.
+the library, and the color theme, the two columns, the progress, the bold word starts and the focus mode in the reader. It writes only that value into the file.
 
 A `config.json` from an older version is split into the new files automatically. The old file is kept as
 `config.old.json`.
@@ -279,6 +285,8 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `HeadingAlign` | Center | `Center` or `Left` |
 | `ImagesInText` | true | images inside the text: sharp in WezTerm, half blocks elsewhere; off shows only `[IMAGE]` |
 | `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
+| `BoldWordStarts` | false | the start of each word is bold (`w`) |
+| `FocusMode` | false | all paragraphs are dim except the current one (`F`) |
 | `StartWithDoubleSpread` | false | two columns (`D`) |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
 | `SeamlessBetweenChapters` | true | scroll through the whole book as one text; false stops at the end of each chapter |

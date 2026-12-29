@@ -89,7 +89,7 @@ public class ReaderTests
 
             File.WriteAllText(Path.Combine(dir, "gtts-cli.cmd"), "@echo Error: no network>&2\r\n@exit /b 1");
             Speak("\n. \n"); // nothing to say, so gtts-cli does not start
-            Assert.Equal("Error: no network", Assert.Throws<IOException>(() => Speak("text")).Message);
+            Assert.Equal("Error: no network", Assert.Throws<IOException>(() => Speak(new string('a', 100_000))).Message); // too long for the pipe, so the write fails too
 
             void Speak(string text)
             {

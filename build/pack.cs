@@ -1,0 +1,98 @@
+// Makes the libraries of folio small for the package. Folio.csproj runs it on publish and pack:
+//   dotnet run --file pack.cs -- OUT ILLINK FOLIO.DLL REFERENCES (a file with one path per line)
+// It removes the code that folio does not use, and puts the rest into OUT/*.br, which Libraries.cs opens:
+//   images.br     ImageSharp
+//   pdf.br        PdfPig without the character maps for Chinese, Japanese and Korean, which are half of its size
+//   markdown.br   Markdig
+//   database.br   the SQLite libraries
+//   pdf-asian.br  all of PdfPig; not in the package: folio --asian-pdf downloads it from the release
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+
+var (output, illink, folio) = (args[0], args[1], args[2]);
+var references = File.ReadAllLines(args[3]).Where(r => r != "").ToList();
+var images = Libraries("SixLabors.ImageSharp");
+var pdf = Libraries("UglyToad.PdfPig");
+var markdown = Libraries("Markdig");
+List<string> database = [.. Libraries("Microsoft.Data.Sqlite"), .. Libraries("SQLitePCLRaw")];
+List<string> all = [.. images, .. pdf, .. markdown, .. database];
+var trimmed = Path.Combine(output, "trimmed");
+if (Directory.Exists(trimmed)) Directory.Delete(trimmed, true);
+Directory.CreateDirectory(trimmed);
+
+var maps = CharacterMaps(pdf.Single(p => Path.GetFileName(p) == "UglyToad.PdfPig.dll"));
+if (maps.Count < 50) throw new Exception("PdfPig keeps its character maps in another place now");
+var substitutions = Path.Combine(output, "substitutions.xml");
+File.WriteAllText(substitutions, $"""
+    <linker>
+      <assembly fullname="UglyToad.PdfPig">
+        {string.Join("\n    ", maps.Select(m => $"<resource name=\"{m}\" action=\"remove\" />"))}
+      </assembly>
+      <assembly fullname="SixLabors.ImageSharp">
+        <!-- the default configuration needs every image format; folio has its own configuration (RgbImage) -->
+        <type fullname="SixLabors.ImageSharp.Configuration">
+          <method signature="SixLabors.ImageSharp.Configuration CreateDefaultInstance()" body="stub" />
+        </type>
+      </assembly>
+    </linker>
+    """);
+
+// folio does not use this method, but its tests do, and they must run with the trimmed library
+var keep = Path.Combine(output, "keep.xml");
+File.WriteAllText(keep, """
+    <linker>
+      <assembly fullname="Microsoft.Data.Sqlite">
+        <type fullname="Microsoft.Data.Sqlite.SqliteConnection" preserve="nothing">
+          <method name="ClearAllPools" />
+        </type>
+      </assembly>
+    </linker>
+    """);
+
+List<string> options = [illink, "-a", folio, "all", "-x", keep, "-out", trimmed, "--substitutions", substitutions, "--trim-mode", "skip", "--action", "skip", "--action", "copy", "folio", "--nowarn", "IL2026;IL2104;IL2121"];
+foreach (var r in references) options.AddRange(["-reference", r]);
+foreach (var l in all) options.AddRange(["--action", "link", Path.GetFileNameWithoutExtension(l)]);
+using (var linker = Process.Start("dotnet", options))
+{
+    linker.WaitForExit();
+    if (linker.ExitCode != 0) throw new Exception("illink failed");
+}
+foreach (var other in Directory.GetFiles(trimmed).Where(f => !all.Any(l => Path.GetFileName(l) == Path.GetFileName(f)))) File.Delete(other);
+
+Pack("images.br", images.Select(Trimmed));
+Pack("pdf.br", pdf.Select(Trimmed));
+Pack("markdown.br", markdown.Select(Trimmed));
+Pack("database.br", database.Select(Trimmed));
+Pack("pdf-asian.br", pdf);
+
+List<string> Libraries(string prefix) =>
+    references.Where(r => Path.GetFileName(r).StartsWith(prefix)).ToList() is { Count: > 0 } found ? found : throw new Exception("no " + prefix);
+
+string Trimmed(string library) => Path.Combine(trimmed, Path.GetFileName(library));
+
+static List<string> CharacterMaps(string library)
+{
+    using var pe = new PEReader(File.OpenRead(library));
+    var meta = pe.GetMetadataReader();
+    return meta.ManifestResources.Select(h => meta.GetString(meta.GetManifestResource(h).Name)).Where(n => n.Contains(".CMap.") && !n.Contains(".Identity-")).ToList();
+}
+
+void Pack(string name, IEnumerable<string> libraries)
+{
+    using var data = new MemoryStream();
+    using (var writer = new BinaryWriter(data, System.Text.Encoding.UTF8, leaveOpen: true))
+        foreach (var file in libraries.Where(File.Exists)) // illink drops a library without used code
+        {
+            var bytes = File.ReadAllBytes(file);
+            writer.Write(Path.GetFileNameWithoutExtension(file));
+            writer.Write(bytes.Length);
+            writer.Write(bytes);
+        }
+    // the largest window finds what the libraries and maps have in common
+    var packed = new byte[BrotliEncoder.GetMaxCompressedLength((int)data.Length)];
+    if (!BrotliEncoder.TryCompress(data.GetBuffer().AsSpan(0, (int)data.Length), packed, out int size, 11, 24)) throw new Exception("could not pack " + name);
+    File.WriteAllBytes(Path.Combine(output, name), packed[..size]);
+    Console.WriteLine($"{name}: {size / 1000} KB");
+}

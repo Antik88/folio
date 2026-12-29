@@ -18,6 +18,7 @@ folio --tracker       print the reading tracker
 folio --export FILE   write all reading sessions to a CSV file
 folio --config        list the configuration files
 folio --import-epy    bring over the progress from epy / epyl again
+folio --asian-pdf     add support for PDFs in Chinese, Japanese and Korean (1 MB download)
 folio --upgrade       install the latest version
 ```
 
@@ -27,6 +28,8 @@ Other types work through a converter, see [Converters](#converters-other-file-ty
 * **PDF**: folio puts the text into paragraphs that fit the window, joins split words, and removes page numbers and
   running titles. Columns, headings and lists are a guess, so a complex layout or a table can look wrong. The table of
   contents is the outline of the PDF. A scan has no text, so folio shows its pages as images.
+  Some PDFs in Chinese, Japanese or Korean need character maps, which are not in the package because of their size:
+  `folio --asian-pdf` downloads them once (1 MB).
 * **DOCX**: headings, lists, tables (one line per row), bold / italic / underline, footnotes and images.
 * **DOC** (Word 97-2003): the text, the headings and the tables. Save the file as DOCX to get the rest.
 * **Markdown**: also tables, task lists and images from the same folder. Folio does not load images from the web.
@@ -39,7 +42,7 @@ Other types work through a converter, see [Converters](#converters-other-file-ty
 A scan of the watched folders skips Markdown, HTML and TXT, because most of these files are not books. Open one by its
 path (`folio notes.md`) and it goes into the library, or change `ScanIgnore` in `config.json`.
 
-PDF uses the PdfPig library and Markdown uses Markdig. Folio parses everything else
+PDF uses the PdfPig library, images use ImageSharp (both Apache License 2.0) and Markdown uses Markdig. Folio parses everything else
 with its own code: EPUB/FB2 — zip + XML, HTML — its own error-tolerant parser,
 MOBI/AZW3 — its own PalmDOC/HUFF-CDIC decoder and KF8 assembly (without KindleUnpack).
 Books with DRM do not open.
@@ -50,7 +53,8 @@ shows the whole page. It does not run JavaScript, so a page that loads its text 
 
 ## Installation
 
-You need the .NET 10 SDK. Install folio once:
+You need the .NET 10 SDK. On Linux, folio also needs the SQLite library of the system (`libsqlite3-0`, `sqlite-libs`).
+Install folio once:
 
 ```powershell
 irm https://raw.githubusercontent.com/Antik88/folio/main/install.ps1 | iex
@@ -79,7 +83,10 @@ Or a self-contained exe that does not need .NET installed:
 ### Releases
 
 Increase `<Version>` in `Folio.csproj` and push it to `main`. GitHub Actions runs the tests, builds the package and
-publishes it as a release (`.github/workflows/release.yml`). A version that already has a release is skipped.
+publishes it as a release (`.github/workflows/release.yml`), with `pdf-asian.br` for `folio --asian-pdf`. A version that already has a release is skipped.
+
+`dotnet pack` runs `build/pack.cs`, which removes unused code from the libraries and compresses them. The
+workflow runs the tests again with these libraries.
 
 ## Moving from epy / epyl
 

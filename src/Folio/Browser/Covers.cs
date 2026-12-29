@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -5,13 +6,25 @@ using System.Text;
 using Folio.Formats;
 using Folio.Text;
 using Folio.Tui;
-using SkiaSharp;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Bmp;
+using SixLabors.ImageSharp.Formats.Gif;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Formats.Webp;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace Folio.Browser;
 
 /// <summary>An RGB image, 3 bytes per pixel.</summary>
 public sealed class RgbImage
 {
+    /// <summary>The formats that folio reads. The package has no code for others: build/pack.cs removes it.</summary>
+    public static readonly Configuration Formats = new(new JpegConfigurationModule(), new PngConfigurationModule(),
+        new GifConfigurationModule(), new BmpConfigurationModule(), new WebpConfigurationModule());
+    static readonly DecoderOptions Options = new() { Configuration = Formats, MaxFrames = 1, SkipMetadata = true };
+
     public readonly int Width, Height;
     public readonly byte[] Data;
 
@@ -31,20 +44,29 @@ public sealed class RgbImage
     /// <summary>The size without decoding, or null when this is not a picture we can read.</summary>
     public static (int W, int H)? SizeOf(byte[] bytes)
     {
-        using var codec = SKCodec.Create(new MemoryStream(bytes));
-        return codec == null ? null : (codec.Info.Width, codec.Info.Height);
+        // the library reads a PNG to its end for the size, and refuses one that is cut off
+        if (IsPng(bytes)) return bytes.Length < 24 ? null : (BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)));
+        try
+        {
+            var info = Image.Identify(Options, bytes);
+            return (info.Width, info.Height);
+        }
+        catch (Exception e) when (e is ImageFormatException or NotSupportedException) { return null; } // e.g. SVG
     }
+
+    static bool IsPng(byte[] bytes) => bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G']);
 
     public static RgbImage? Decode(byte[] bytes)
     {
         try
         {
-            using var codec = SKCodec.Create(new MemoryStream(bytes));
-            if (codec == null) return null; // unsupported (e.g. SVG)
-            var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
             // a file that is cut off still shows its first part
-            if (codec.GetPixels(info, out var data) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
-            var rgb = new byte[info.Width * info.Height * 3];
+            using var image = IsPng(bytes)
+                ? PngDecoder.Instance.Decode<Rgba32>(new PngDecoderOptions { GeneralOptions = Options, PngCrcChunkHandling = PngCrcChunkHandling.IgnoreAll }, new MemoryStream(bytes))
+                : Image.Load<Rgba32>(Options, bytes);
+            var data = new byte[image.Width * image.Height * 4];
+            image.CopyPixelDataTo(data);
+            var rgb = new byte[image.Width * image.Height * 3];
             for (int i = 0, j = 0; i < data.Length; i += 4, j += 3)
             {
                 // flatten transparency onto white, like a page
@@ -53,7 +75,7 @@ public sealed class RgbImage
                 rgb[j + 1] = (byte)((data[i + 1] * a + 255 * (255 - a)) / 255);
                 rgb[j + 2] = (byte)((data[i + 2] * a + 255 * (255 - a)) / 255);
             }
-            return new RgbImage(info.Width, info.Height, rgb);
+            return new RgbImage(image.Width, image.Height, rgb);
         }
         catch (Exception)
         {

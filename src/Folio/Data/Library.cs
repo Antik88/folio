@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Folio.Formats;
 using Microsoft.Data.Sqlite;
 
@@ -74,9 +75,22 @@ public sealed class Library : IDisposable
     readonly SqliteConnection _db;
     public double FinishedThreshold { get; set; } = 0.99;
 
+    /// <summary>
+    /// SQLite comes from the operating system, so the package does not carry it.
+    /// The one in Windows has no 'localtime' (it gives NULL): use <see cref="Now"/> in SQL parameters.
+    /// </summary>
+    static Library()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(SQLitePCL.SQLite3Provider_sqlite3).Assembly, (name, _, _) =>
+            name != "sqlite3" ? 0 : NativeLibrary.Load(
+                OperatingSystem.IsWindows() ? "winsqlite3.dll"
+                : OperatingSystem.IsMacOS() ? "/usr/lib/libsqlite3.dylib"
+                : "libsqlite3.so.0"));
+        SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
+    }
+
     public Library(string? file = null)
     {
-        SQLitePCL.Batteries_V2.Init();
         _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file ?? AppPaths.Database, Pooling = false }.ToString());
         _db.Open();
         Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
@@ -88,7 +102,7 @@ public sealed class Library : IDisposable
                 author TEXT,
                 size INTEGER DEFAULT 0,
                 mtime REAL DEFAULT 0,
-                added TEXT DEFAULT (datetime('now','localtime')),
+                added TEXT,
                 hidden INTEGER DEFAULT 0,
                 status TEXT,
                 finished_at TEXT,
@@ -281,14 +295,14 @@ public sealed class Library : IDisposable
             mtime = MTime(fi);
         }
         Exec("""
-            INSERT INTO books (key, path, title, author, size, mtime) VALUES ($k, $p, $t, $a, $s, $m)
+            INSERT INTO books (key, path, title, author, size, mtime, added) VALUES ($k, $p, $t, $a, $s, $m, $now)
             ON CONFLICT(key) DO UPDATE SET
                 path=excluded.path,
                 title=COALESCE(excluded.title, books.title),
                 author=COALESCE(excluded.author, books.author),
                 size=excluded.size,
                 mtime=excluded.mtime
-            """, ("$k", key), ("$p", path), ("$t", title), ("$a", author), ("$s", size), ("$m", mtime));
+            """, ("$k", key), ("$p", path), ("$t", title), ("$a", author), ("$s", size), ("$m", mtime), ("$now", Now()));
         if (unhide) Exec("UPDATE books SET hidden=0 WHERE key=$k", ("$k", key));
     }
 
@@ -457,8 +471,8 @@ public sealed class Library : IDisposable
         if ((pStart ?? 0) < FinishedThreshold)
             Exec("UPDATE books SET status=NULL WHERE key=$k AND status=$r", ("$k", key), ("$r", Status.Reading));
         // reaching the end of a book marks it finished (once)
-        Exec("UPDATE books SET finished_at=datetime('now','localtime') WHERE key=$k AND finished_at IS NULL AND (status IS NULL OR status=$f)",
-            ("$k", key), ("$f", Status.Finished));
+        Exec("UPDATE books SET finished_at=$now WHERE key=$k AND finished_at IS NULL AND (status IS NULL OR status=$f)",
+            ("$k", key), ("$f", Status.Finished), ("$now", Now()));
     }
 
     public List<SessionRow> SessionsFor(string key, int limit = 10)

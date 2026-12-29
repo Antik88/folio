@@ -53,6 +53,7 @@ public sealed class LibraryTests : IDisposable
         _lib.UpsertBook(path, "A", "Author");
         var key = Library.PathKey(path);
         Assert.Equal(Status.Unread, _lib.GetBook(key)!.Status);
+        Assert.NotNull(_lib.GetBook(key)!.Added);
 
         _lib.SaveReadingState(key, path, new ReadingState(0, 80, 10, 0.1), 0.5, new Formats.BookMeta("A", "Author"));
         Assert.Equal(Status.Reading, _lib.GetBook(key)!.Status);

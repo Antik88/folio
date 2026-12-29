@@ -41,8 +41,14 @@ jobs:
       - name: Pack
         if: steps.version.outputs.new
         run: dotnet pack src/Folio -c Release -o nupkg
+      # the tests again, with the trimmed libraries of the package (PdfTests needs parts that are not in it)
+      - name: Test the package
+        if: steps.version.outputs.new
+        run: |
+          cp src/Folio/obj/Release/net10.0/libraries/trimmed/*.dll tests/Folio.Tests/bin/Release/net10.0/
+          dotnet test tests/Folio.Tests -c Release --no-build --filter 'FullyQualifiedName!~PdfTests'
       - name: Release
         if: steps.version.outputs.new
-        run: gh release create "v$VERSION" "nupkg/Folio.Reader.$VERSION.nupkg" --target "$GITHUB_SHA" --generate-notes
+        run: gh release create "v$VERSION" "nupkg/Folio.Reader.$VERSION.nupkg" src/Folio/obj/Release/net10.0/libraries/pdf-asian.br --target "$GITHUB_SHA" --generate-notes
         env:
           VERSION: ${{ steps.version.outputs.version }}

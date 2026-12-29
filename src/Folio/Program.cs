@@ -28,6 +28,7 @@ public static class Program
           folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
+          folio --asian-pdf     add support for PDFs in Chinese, Japanese and Korean (1 MB download)
           folio --upgrade       install the latest version
           folio -v, --version
 
@@ -41,6 +42,7 @@ public static class Program
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Console.OutputEncoding = Encoding.UTF8;
+        Libraries.Init();
 
         if (args.Length > 0 && args[0] is "-h" or "--help" or "/?")
         {
@@ -52,8 +54,9 @@ public static class Program
             Console.WriteLine("folio v" + typeof(Program).Assembly.GetName().Version?.ToString(3));
             return 0;
         }
-        if (args.Length > 0 && args[0] is "--upgrade")
-            return Upgrade.Run(Version.Parse(typeof(Program).Assembly.GetName().Version!.ToString(3)));
+        var version = Version.Parse(typeof(Program).Assembly.GetName().Version!.ToString(3));
+        if (args.Length > 0 && args[0] is "--upgrade") return Upgrade.Run(version);
+        if (args.Length > 0 && args[0] is "--asian-pdf") return Libraries.AddAsianPdf(version);
 
         Config cfg;
         try { cfg = Config.Load(); }
@@ -63,7 +66,13 @@ public static class Program
             return 1;
         }
 
-        using var lib = new Lib();
+        Lib opened;
+        try { opened = new Lib(); }
+        catch (TypeInitializationException e) when (e.InnerException is DllNotFoundException)
+        {
+            return Fail("folio needs SQLite. Install it, for example: apt install libsqlite3-0, dnf install sqlite-libs, apk add sqlite-libs");
+        }
+        using var lib = opened;
         Apply(cfg, lib);
         string startMessage = "";
         if (lib.GetMeta("epy_imported") == null && AppPaths.EpyDir is { } epyDir && args.FirstOrDefault() != "--import-epy")

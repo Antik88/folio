@@ -18,6 +18,7 @@ public sealed class Line
     public bool Code; // part of a code panel
     public bool Continues; // the previous line of code was too long and goes on here
     public bool SplitsWord; // the last word goes on in the next line
+    public int Paragraph; // number in the chapter; the lines of a verse are one paragraph
     public int Chapter; // chapter it came from (matters when chapters are joined)
 
     public Line(string text, TextStyle[]? styles, LineKind kind)
@@ -59,11 +60,13 @@ public sealed class Layout
         set ??= new();
         var lay = new Layout { Width = width };
         var blockRow = new int[doc.Blocks.Count + 1];
+        int paragraph = 0;
         bool lastBlank = true; // no blank line at the very top
 
         void Add(Line l)
         {
             l.Chapter = chapter;
+            l.Paragraph = paragraph;
             if (l.Kind == LineKind.Blank)
             {
                 if (lastBlank) return;
@@ -140,6 +143,7 @@ public sealed class Layout
             }
             bool tight = !set.ParagraphGap && b.Kind == BlockKind.Para && bi + 1 < doc.Blocks.Count && doc.Blocks[bi + 1].Kind == BlockKind.Para;
             if (b.GapAfter && !tight) Add(Line.Empty);
+            if (b.GapAfter) paragraph++;
         }
         blockRow[doc.Blocks.Count] = lay.Lines.Count;
 

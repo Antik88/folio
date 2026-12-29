@@ -67,6 +67,11 @@ public sealed class ReaderSettings
     /// <summary>Shown at the end of each chapter; "" shows nothing.</summary>
     public string? ChapterEnd { get; set; } = "***";
 
+    /// <summary>The start of each word is bold.</summary>
+    public bool BoldWordStarts { get; set; } = false;
+    /// <summary>All paragraphs are dim except the current one.</summary>
+    public bool FocusMode { get; set; } = false;
+
     // ---- pages
     public bool StartWithDoubleSpread { get; set; } = false;
     /// <summary>Empty columns at the left and right edge in the two-column view, and between the columns.</summary>
@@ -110,6 +115,9 @@ public sealed class Settings
     /// <summary>Book covers in the details panel.</summary>
     public bool Covers { get; set; } = true;
     public int CoverHeight { get; set; } = 16;
+
+    /// <summary>A folder that a program such as OneDrive or Syncthing copies to your other computers. Empty: no sync.</summary>
+    public string SyncFolder { get; set; } = "";
 
     // ---- terminal
     /// <summary>Use the 256-colour palette instead of 24-bit colour.</summary>

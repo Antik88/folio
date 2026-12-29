@@ -325,8 +325,12 @@ sealed class GttsSpeaker(string gtts, string mpv, List<string> args, string lang
             var error = download.StandardError.ReadToEndAsync();
             _ = player.StandardOutput.ReadToEndAsync();
             _ = player.StandardError.ReadToEndAsync();
-            await download.StandardInput.WriteAsync(text);
-            download.StandardInput.Close();
+            try
+            {
+                await download.StandardInput.WriteAsync(text);
+                download.StandardInput.Close();
+            }
+            catch (IOException) { } // it stopped before it read the text: its own error comes below
             await download.StandardOutput.BaseStream.CopyToAsync(player.StandardInput.BaseStream);
             player.StandardInput.Close();
             await player.WaitForExitAsync();

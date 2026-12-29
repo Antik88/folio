@@ -73,6 +73,9 @@ public sealed class ReaderView
     double _active;
     double _savedAt;
     ReadingState? _savedState;
+    ReadingState? _openedAt;
+    int _focus, _focusTop = -1; // a row of the paragraph in focus, and the top row that it belongs to
+    bool _moved; // a book that the user only opened has no new position for the other computers
     double? _progressAtStart;
     double? _total; // the furthest point reached
 
@@ -204,10 +207,12 @@ public sealed class ReaderView
     {
         int top = SavedRow(_row), inImage = _row - ViewRow(top);
         int? checkpoint = _checkpoint is { } c ? SavedRow(c) : null;
+        int? focus = _focusTop == _row ? SavedRow(_focus) : null;
         _viewWidth = -1;
         BuildView(_chapter, _width);
         _row = Math.Max(0, Math.Min(ViewRow(top) + inImage, ViewRow(top + 1) - 1));
         _checkpoint = checkpoint is { } s ? ViewRow(s) : null;
+        if (focus is { } f && ViewRow(f) >= _row && ViewRow(f) < _row + Page) (_focus, _focusTop) = (ViewRow(f), _row);
         _found = null;
     }
 
@@ -313,7 +318,7 @@ public sealed class ReaderView
         // a finished book has nothing left to read at its total, so reading it again continues at the last position
         if (_total is { } total && total > (_progressAtStart ?? 0) && total < _lib.FinishedThreshold) GoToTotal(total);
 
-        _savedState = State();
+        _savedState = _openedAt = State();
         try
         {
             _term.Idle = AutoSave;
@@ -325,6 +330,7 @@ public sealed class ReaderView
             Save();
             Tick();
             _lib.RecordSession(_key, _started, _active, _progressAtStart, _progress);
+            Publish();
             _cts.Cancel();
             _images?.Dispose();
             _speaker?.Stop();
@@ -426,6 +432,7 @@ public sealed class ReaderView
         int total = _lines.Count;
 
         if (_km.ActionOf(k) is { } a && a.StartsWith(Keymap.Command)) return RunCommand(_cfg.KeyBindings.Commands[a[Keymap.Command.Length..]].Trim());
+        if (_set.FocusMode && (_km.Is("ScrollDown", k) || _km.Is("ScrollUp", k)) && MoveFocus(_km.Is("ScrollDown", k), count)) return null;
         if (_km.Is("ScrollDown", k))
         {
             if (_spread == 2) return Keymap.Do("PageDown");
@@ -545,6 +552,13 @@ public sealed class ReaderView
         }
         else if (_km.Is("ShowHideProgress", k))
             _cfg.Remember(Config.ReaderFile, nameof(ReaderSettings.ShowProgressIndicator), _set.ShowProgressIndicator = _showProgress = !_showProgress);
+        else if (_km.Is("BoldWordStarts", k))
+            _cfg.Remember(Config.ReaderFile, nameof(ReaderSettings.BoldWordStarts), _set.BoldWordStarts = !_set.BoldWordStarts);
+        else if (_km.Is("FocusMode", k))
+        {
+            _cfg.Remember(Config.ReaderFile, nameof(ReaderSettings.FocusMode), _set.FocusMode = !_set.FocusMode);
+            _status = _set.FocusMode ? $" Focus mode: {_km.First("ScrollDown")} / {_km.First("ScrollUp")} = next / previous paragraph " : " Focus mode off ";
+        }
         else if (_km.Is("TTSToggle", k))
         {
             try { _speaker ??= Program.WithAddOn(_term, _scr, _cfg, () => Speaker.Create(_set, _book.Meta.Language)); }
@@ -573,8 +587,42 @@ public sealed class ReaderView
     {
         _savedAt = _clock.Elapsed.TotalSeconds;
         _savedState = State();
-        try { _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total, _progress == null ? null : _totalLetters); }
+        try
+        {
+            _lib.SaveReadingState(_key, _book.Path, State(), Progress() ?? _progress, _book.Meta, _total, _progress == null ? null : _totalLetters);
+            Publish();
+        }
         catch (Exception) { }
+    }
+
+    void Publish()
+    {
+        if (_moved |= _lines.Count > 0 && State() != _openedAt) _lib.Publish(_key);
+    }
+
+    /// <summary>False at the first and the last paragraph: then the key scrolls, also into another chapter.</summary>
+    bool MoveFocus(bool down, int count)
+    {
+        KeepFocus();
+        bool moved = false;
+        for (; count > 0 && ReadingModes.Move(_lines, _row, _focus, Page, down) is { } next; count--)
+        {
+            (_row, _focus) = next;
+            moved = true;
+        }
+        _focusTop = _row;
+        if (moved || _spread == 2) return moved;
+        int limit = Math.Max(0, _lines.Count - TextRows), row = down ? Math.Max(_row, limit) : 0;
+        if (row == _row || _focus < row || _focus >= row + Page) return false;
+        _row = _focusTop = row; // the empty lines at the start or the end of the text
+        return true;
+    }
+
+    /// <summary>After any other move, the first paragraph of the page has the focus.</summary>
+    void KeepFocus()
+    {
+        if (_focusTop == _row && _focus < _lines.Count) return;
+        (_focus, _focusTop) = (ReadingModes.FirstFocus(_lines, _row, Page), _row);
     }
 
     void ScrollDown(int count)
@@ -1109,6 +1157,7 @@ public sealed class ReaderView
             if (flush) _scr.Flush();
             return;
         }
+        if (_set.FocusMode) KeepFocus();
         int x = TextX();
         for (int i = 0; i < TextRows; i++)
         {
@@ -1153,13 +1202,23 @@ public sealed class ReaderView
         if (drawn && hits == null) return; // a search hit in the alt text shows on top of the image
         bool underlineRow = _checkpoint == idx;
 
+        var bold = _set.BoldWordStarts ? ReadingModes.BoldStarts(line, idx > 0 && _lines[idx - 1].SplitsWord) : null;
+        // a search looks at the whole page
+        bool dim = _set.FocusMode && _found == null && !ReadingModes.SameParagraph(line, _lines[_focus]);
+        Style At(int i)
+        {
+            var st = StyleAt(line, i, hits, underlineRow);
+            if (dim) return st with { Fg = ReadingModes.Dim(Theme.Foreground.Value, Theme.Background.Value), Attr = st.Attr & ~Attr.Bold };
+            return bold?[i] == true ? st.With(Attr.Bold) : st;
+        }
+
         int col = x;
         int runStart = 0;
-        Style runStyle = StyleAt(line, 0, hits, underlineRow);
+        Style runStyle = At(0);
         for (int i = 1; i <= text.Length; i++)
         {
             if (i < text.Length && char.IsLowSurrogate(text[i])) continue;
-            Style st = i < text.Length ? StyleAt(line, i, hits, underlineRow) : default;
+            Style st = i < text.Length ? At(i) : default;
             if (i == text.Length || st != runStyle)
             {
                 col = _scr.Put(y, col, text[runStart..i], runStyle);

@@ -289,6 +289,7 @@ public static class Program
         lib.FinishedThreshold = cfg.Tracker.FinishedThreshold;
         lib.MinSessionSeconds = cfg.Tracker.MinSessionSeconds;
         lib.ScanIgnore = cfg.Setting.ScanIgnore ?? [];
+        lib.SyncFolder = cfg.Setting.SyncFolder ?? "";
         if (scr == null) return;
         scr.TrueColor = !cfg.Setting.Colors256 && Environment.GetEnvironmentVariable("FOLIO_COLORS") is not ("256" or "8bit");
         scr.Invalidate();
@@ -375,8 +376,18 @@ public static class Program
         {
             if (book.ChapterCount == 0) return "The book has no readable contents";
             lib.UpsertBook(path, unhide: true);
+            var key = Lib.PathKey(path);
+            string? syncError = null;
             try
             {
+                if (lib.NewerPosition(key) is { } offer)
+                {
+                    var answer = Ask(term, scr, $"{offer.Computer}: {offer.There} ({offer.Entry.Time.ToLocalTime():yyyy-MM-dd HH:mm}). This computer: {offer.Here}.",
+                        $"Continue as on {offer.Computer}? ({cfg.WindowKeys.First("Yes")} = yes, {cfg.WindowKeys.First("No")} = no)");
+                    if (cfg.WindowKeys.Is("Yes", answer)) lib.Accept(key, offer);
+                    else if (cfg.WindowKeys.Is("No", answer)) lib.Refuse(key, offer); // another key: folio asks again next time
+                }
+                syncError = lib.SyncError;
                 new ReaderView(term, scr, cfg, lib, book).Run();
             }
             catch (Exception e) when (e is not OutOfMemoryException)
@@ -384,8 +395,8 @@ public static class Program
                 // a broken book must not take the library down with it
                 return "Reader error: " + e.Message.Replace('\n', ' ');
             }
+            return lib.SyncError ?? syncError;
         }
-        return null;
     }
 
     internal static void AddDownloaded(Lib lib, string path)
@@ -409,21 +420,26 @@ public static class Program
     /// <summary>Ask to download an add-on.</summary>
     static bool Offer(Terminal term, Screen scr, Config cfg, string addOn)
     {
+        if (!cfg.WindowKeys.Is("Yes", Ask(term, scr, $"This needs the add-on {addOn}.", $"Download it now? ({cfg.WindowKeys.First("Yes")} = yes)"))) return false;
+        scr.Clear();
+        scr.Put((scr.Rows - 1) / 2, 0, TextWidth.Center("downloading...", scr.Cols));
+        scr.Flush();
+        return true;
+    }
+
+    static Key Ask(Terminal term, Screen scr, string text, string question)
+    {
         Key k;
         do
         {
             scr.Resize();
             scr.Clear();
             int mid = (scr.Rows - 1) / 2;
-            scr.Put(mid, 0, TextWidth.Center($"This needs the add-on {addOn}.", scr.Cols));
-            scr.Put(mid + 1, 0, TextWidth.Center($"Download it now? ({cfg.WindowKeys.First("Yes")} = yes)", scr.Cols));
+            scr.Put(mid, 0, TextWidth.Center(TextWidth.Fit(text, scr.Cols, pad: false), scr.Cols));
+            scr.Put(mid + 1, 0, TextWidth.Center(TextWidth.Fit(question, scr.Cols, pad: false), scr.Cols));
             scr.Flush();
             k = term.ReadKey();
         } while (k == Key.Resize);
-        if (!cfg.WindowKeys.Is("Yes", k)) return false;
-        scr.Clear();
-        scr.Put((scr.Rows - 1) / 2, 0, TextWidth.Center("downloading...", scr.Cols));
-        scr.Flush();
-        return true;
+        return k;
     }
 }

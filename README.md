@@ -179,9 +179,15 @@ The keys are the same as in epy: `j`/`k` line, `h`/`l`/space/arrows page, `Ctrl-
 half a screen, `H`/`L` previous/next chapter, `g`/`G` start/end of the chapter, `t`
 table of contents, `/` regular expression search (`n`/`N` continue through the book), `b`/`B`
 bookmarks, `m`+digit / `` ` ``+digit set a mark / jump to it, `+`/`-`/`=` text width
-(`60=` — exactly 60), `D` two columns, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` progress on / off,
+(`60=` — exactly 60), `D` two columns, `w` bold word starts, `F` focus mode, `c` color theme (`0c` `1c` `2c`, see `theme.json`), `s` progress on / off,
 `o` open an image, `d` dictionary (sdcv/dict/wkdict), `!` read aloud, `M` metadata,
 `q`/`Esc` back to the library. You can put a count before a command (`5j`, `3l`).
+
+`w` prints the start of each word in bold: "**rea**ding **i**s **eas**ier". Some people find such text easier to follow.
+It does not change headings, code, and languages without spaces between the words. The terminal must show bold text.
+
+`F` makes all paragraphs dim except the current one. `j` and `k` then go to the next and the previous paragraph, and the page
+moves when it is necessary. After a page turn or a jump, the first paragraph of the page is the current one.
 
 The top right corner shows two values. `total` is the furthest point that you reached, and it does not go down
 when you go back. `now` is the current page. `r` sets the total to the current position, for example after a jump
@@ -233,6 +239,19 @@ the streak until it is over. `folio --export FILE` writes all sessions as CSV fo
   of reading, otherwise on all books, otherwise 200 words per minute. A jump, or a page that stays open for
   a long time, does not change the speed. The time appears after you open the book for the first time.
 
+### Sync: the same book on two computers
+
+Folio can share your progress through a folder that OneDrive, Dropbox, Syncthing or a similar program copies between your
+computers. It needs no login. Set `SyncFolder` in `config.json` (or with `,`) to this folder on each computer.
+
+If another computer has a newer position, folio shows both positions when you open the book, and asks which one you want.
+After `n` it does not ask again for that position. After `y` you continue there, with the total and the finished mark.
+
+* The book must be the same file on both computers. The name and the folder can be different.
+* Folio does not copy the books, the bookmarks and the reading time.
+* The library shows the progress of another computer only after you open the book and answer `y`.
+* Each computer writes one file, `folio-….json`. It contains the titles of your books and the addresses of web pages.
+
 ## Settings
 
 Each topic has its own file in `~/.folio` (the `FOLIO_HOME` variable changes the path;
@@ -251,7 +270,7 @@ and stops. It does not overwrite that file.
 * To add or remove a color theme, edit `theme.json`.
 
 Folio remembers the view that you choose with a key: the filter, the sort order, the details panel and the covers in
-the library, and the color theme, the two columns and the progress in the reader. It writes only that value into the file.
+the library, and the color theme, the two columns, the progress, the bold word starts and the focus mode in the reader. It writes only that value into the file.
 
 A `config.json` from an older version is split into the new files automatically. The old file is kept as
 `config.old.json`.
@@ -268,6 +287,8 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `HeadingAlign` | Center | `Center` or `Left` |
 | `ImagesInText` | true | images inside the text: sharp in WezTerm, half blocks elsewhere; off shows only `[IMAGE]` |
 | `ChapterEnd` | `***` | text at the end of a chapter, `""` — nothing |
+| `BoldWordStarts` | false | the start of each word is bold (`w`) |
+| `FocusMode` | false | all paragraphs are dim except the current one (`F`) |
 | `StartWithDoubleSpread` | false | two columns (`D`) |
 | `SpreadMargin` / `SpreadGap` | 10 / 7 | empty columns at the edges / between the two columns |
 | `SeamlessBetweenChapters` | true | scroll through the whole book as one text; false stops at the end of each chapter |
@@ -287,6 +308,7 @@ For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIn
 | `LibrarySort` / `LibraryReverseSort` | recent / false | `recent`, `title`, `author`, `progress`, `added` |
 | `ShowDetails` / `DetailsWidth` | true / 42 | the details panel |
 | `Covers` / `CoverHeight` | true / 16 | covers in the details panel |
+| `SyncFolder` | | a shared folder for the progress, see [Sync](#sync-the-same-book-on-two-computers) |
 | `RescanOnStart` | true | look for new books in the watched folders |
 | `ScanIgnore` | txt, md, markdown, html, htm | file types that a scan of the folders skips |
 | `Converters` | | commands that open other file types |

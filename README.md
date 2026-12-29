@@ -33,7 +33,7 @@ The package has only the ebook formats, so it stays small (0.5 MB). The other fo
 | Add-on | Formats | Download |
 | --- | --- | --- |
 | `web` | web pages, HTML files | 11 KB |
-| `pdf` | PDF | 0.4 MB |
+| `pdf` | PDF | 0.3 MB |
 | `asian-pdf` | PDF, also in Chinese, Japanese and Korean. It contains `pdf`, so you do not need both | 1.1 MB |
 | `md` | Markdown | 0.1 MB |
 | `docs` | DOCX, DOC, TXT | 15 KB |

@@ -6,10 +6,12 @@
 //   markdown.br   Markdig
 //   database.br   the SQLite libraries
 //   pdf-asian.br  all of PdfPig; not in the package: folio --asian-pdf downloads it from the release
+#:package Mono.Cecil@0.11.6
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using Mono.Cecil;
 
 var (output, illink, folio) = (args[0], args[1], args[2]);
 var references = File.ReadAllLines(args[3]).Where(r => r != "").ToList();
@@ -60,6 +62,7 @@ using (var linker = Process.Start("dotnet", options))
     if (linker.ExitCode != 0) throw new Exception("illink failed");
 }
 foreach (var other in Directory.GetFiles(trimmed).Where(f => !all.Any(l => Path.GetFileName(l) == Path.GetFileName(f)))) File.Delete(other);
+foreach (var l in all.Select(Trimmed).Where(File.Exists)) Strip(l);
 
 Pack("images.br", images.Select(Trimmed));
 Pack("pdf.br", pdf.Select(Trimmed));
@@ -71,6 +74,44 @@ List<string> Libraries(string prefix) =>
     references.Where(r => Path.GetFileName(r).StartsWith(prefix)).ToList() is { Count: > 0 } found ? found : throw new Exception("no " + prefix);
 
 string Trimmed(string library) => Path.Combine(trimmed, Path.GetFileName(library));
+
+// Removes what only a compiler or a debugger reads: some attributes and the names of parameters. The properties must stay:
+// PdfPig finds its own by reflection.
+static void Strip(string library)
+{
+    HashSet<string> unused = ["CompilerGeneratedAttribute", "NullableAttribute", "NullableContextAttribute", "NullablePublicOnlyAttribute", "IsReadOnlyAttribute",
+        "IsUnmanagedAttribute", "ExtensionAttribute", "TupleElementNamesAttribute", "NativeIntegerAttribute", "ParamArrayAttribute", "ObsoleteAttribute",
+        "DoesNotReturnAttribute", "NotNullWhenAttribute", "MaybeNullWhenAttribute", "MemberNotNullAttribute", "DebuggerHiddenAttribute", "DebuggerDisplayAttribute",
+        "DebuggerBrowsableAttribute", "DebuggerStepThroughAttribute", "IteratorStateMachineAttribute", "AsyncStateMachineAttribute", "EditorBrowsableAttribute"];
+    void Clean(ICustomAttributeProvider at)
+    {
+        if (!at.HasCustomAttributes) return;
+        foreach (var a in at.CustomAttributes.Where(a => unused.Contains(a.AttributeType.Name)).ToList()) at.CustomAttributes.Remove(a);
+    }
+    using var assembly = Mono.Cecil.AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(library)));
+    foreach (var type in assembly.MainModule.GetTypes())
+    {
+        Clean(type);
+        foreach (var g in type.GenericParameters) Clean(g);
+        foreach (var f in type.Fields) Clean(f);
+        foreach (var m in type.Methods)
+        {
+            Clean(m);
+            Clean(m.MethodReturnType);
+            foreach (var g in m.GenericParameters) Clean(g);
+            foreach (var p in m.Parameters)
+            {
+                Clean(p);
+                if (m.IsPInvokeImpl || !m.HasBody) continue; // calls to native code need the rest
+                p.Name = "";
+                p.Constant = null;
+                p.HasConstant = false;
+                p.Attributes = ParameterAttributes.None;
+            }
+        }
+    }
+    assembly.Write(library);
+}
 
 static List<string> CharacterMaps(string library)
 {

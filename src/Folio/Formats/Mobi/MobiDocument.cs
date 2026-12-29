@@ -11,7 +11,7 @@ namespace Folio.Formats.Mobi;
 /// (<c>fileposNNN</c>) are unique across the whole book, and internal links are rewritten to
 /// <c>href="#id"</c> even when the target lives in another chapter.
 /// </summary>
-public sealed partial class MobiDocument
+public sealed class MobiDocument
 {
     private readonly PalmDatabase _db;
     private readonly int _firstImage;
@@ -69,7 +69,7 @@ public sealed partial class MobiDocument
     public byte[]? GetImage(string src)
     {
         if (string.IsNullOrEmpty(src)) return null;
-        var m = ImageSrcRx().Match(src);
+        var m = ImageSrcRx.Match(src);
         if (!m.Success || !int.TryParse(m.Groups[1].Value, out int n)) return null;
         return ImageRecord(_db, _firstImage, n);
     }
@@ -290,8 +290,7 @@ public sealed partial class MobiDocument
         return $"image{n:D5}.{ext}";
     }
 
-    [GeneratedRegex(@"(?:^|[/\\])image(\d{1,7})\.[A-Za-z]{2,4}$")]
-    private static partial Regex ImageSrcRx();
+    static readonly Regex ImageSrcRx = new(@"(?:^|[/\\])image(\d{1,7})\.[A-Za-z]{2,4}$");
 }
 
 /// <summary>An NCX index entry (MOBI7 uses <see cref="Pos"/>, KF8 uses <see cref="Fid"/>/<see cref="Off"/>).</summary>

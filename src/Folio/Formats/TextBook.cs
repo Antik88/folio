@@ -6,7 +6,7 @@ using Markdig;
 namespace Folio.Formats;
 
 /// <summary>Documents without chapters of their own: TXT, Markdown, HTML, DOCX and DOC. They become HTML, cut at the headings.</summary>
-public sealed partial class TextBook : HtmlEbook
+public sealed class TextBook : HtmlEbook
 {
     /// <summary>A chapter gets at least this much HTML, so that a short section does not start a new page.</summary>
     const int ChapterSize = 30_000;
@@ -29,11 +29,11 @@ public sealed partial class TextBook : HtmlEbook
         string html;
         // Word opens files whatever their extension says, so there are .doc files with something else inside
         bool word = converted == null && HasExt(path, ".doc", ".docx");
-        if (converted != null ? MarkupStart().IsMatch(Encoding.Latin1.GetString(data, 0, Math.Min(data.Length, 200))) : HasExt(path, ".html", ".htm"))
+        if (converted != null ? MarkupStart.IsMatch(Encoding.Latin1.GetString(data, 0, Math.Min(data.Length, 200))) : HasExt(path, ".html", ".htm"))
         {
             html = Ebooks.DecodeMarkup(data);
             Meta = WebArticle.ReadMeta(html);
-            html = NotText().Replace(html, "");
+            html = NotText.Replace(html, "");
         }
         else if (word && data.AsSpan().StartsWith("PK"u8))
         {
@@ -50,11 +50,11 @@ public sealed partial class TextBook : HtmlEbook
         {
             _vault = VaultOf(Path);
             var md = Markdig.Markdown.ToHtml(FromObsidian(DecodeText(data), _vault != null), _vault != null ? VaultMarkdown : Markdown);
-            html = Checkbox().Replace(CellEnd().Replace(md, "$0 | "), m => m.Value.Contains("checked") ? "☑" : "☐");
+            html = Checkbox.Replace(CellEnd.Replace(md, "$0 | "), m => m.Value.Contains("checked") ? "☑" : "☐");
         }
 
         Split(html);
-        if (converted == null && HasExt(path, ".md", ".markdown") && Heading().Match(html) is { Success: true } h && h.Groups[1].Value == "1")
+        if (converted == null && HasExt(path, ".md", ".markdown") && Heading.Match(html) is { Success: true } h && h.Groups[1].Value == "1")
             Meta = new BookMeta(Title: Label(h));
     }
 
@@ -89,7 +89,7 @@ public sealed partial class TextBook : HtmlEbook
     }
 
     /// <summary>Links, embedded files and callouts as usual Markdown. Comments and block names go only in a vault, where they are surely not text.</summary>
-    public static string FromObsidian(string text, bool vault) => ObsidianSyntax().Replace(text.ReplaceLineEndings("\n"), m =>
+    public static string FromObsidian(string text, bool vault) => ObsidianSyntax.Replace(text.ReplaceLineEndings("\n"), m =>
     {
         if (m.Groups["code"].Success) return m.Value;
         if (m.Groups["hidden"].Success) return vault ? "" : m.Value;
@@ -101,28 +101,25 @@ public sealed partial class TextBook : HtmlEbook
             return $"{quote} **{title.Replace("*", "")}**\n{quote}";
         }
         var target = m.Groups["target"].Value.Trim().TrimEnd('\\');
-        if (m.Groups["embed"].Length > 0 && Picture().IsMatch(target)) return $"![](<{target}>)";
+        if (m.Groups["embed"].Length > 0 && Picture.IsMatch(target)) return $"![](<{target}>)";
         var shown = m.Groups["alias"].Success ? m.Groups["alias"].Value : target.TrimStart('#').Replace("#^", "#").Replace("#", " > ");
-        return SpecialChars().Replace(shown.Trim(), @"\$0");
+        return SpecialChars.Replace(shown.Trim(), @"\$0");
     });
 
-    [GeneratedRegex("""
+    static readonly Regex ObsidianSyntax = new("""
         (?<code> ^[ \t>]*(?<fence>`{3,}|~{3,}) [\s\S]*? (^[ \t>]*\k<fence>[`~]*[ \t]*$ | \z) | (?<tick>`+)(?!`)[^\n]*?(?<!`)\k<tick>(?!`) | \$\$[\s\S]*?\$\$ )
         | (?<hidden> %%[\s\S]*?%% | (?<=\S)[ \t]+\^[A-Za-z0-9-]+[ \t]*$ )
         | ^(?<quote>[ \t]*>[ \t>]*)\[!(?<kind>[\w-]+)[^\]\n]*\][+-]?(?<title>[^\n]*)$
         | (?<embed>!?)\[\[(?<target>[^\[\]|\n]+)(\|(?<alias>[^\[\]\n]*))?\]\]
-        """, RegexOptions.Multiline | RegexOptions.IgnorePatternWhitespace)]
-    private static partial Regex ObsidianSyntax();
-    [GeneratedRegex(@"\.(png|jpe?g|gif|bmp|webp|svg|avif)$", RegexOptions.IgnoreCase)]
-    private static partial Regex Picture();
-    [GeneratedRegex(@"[\\`*_\[\]<>~=$|]")]
-    private static partial Regex SpecialChars();
+        """, RegexOptions.Multiline | RegexOptions.IgnorePatternWhitespace);
+    static readonly Regex Picture = new(@"\.(png|jpe?g|gif|bmp|webp|svg|avif)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex SpecialChars = new(@"[\\`*_\[\]<>~=$|]");
 
     // ------------------------------------------------------------- chapters
     void Split(string html)
     {
         var toc = new List<TocEntry>();
-        var heads = Heading().Matches(html);
+        var heads = Heading.Matches(html);
         int top = heads.Select(h => h.Groups[1].Value[0] - '0').DefaultIfEmpty(1).Min();
         var chapter = new StringBuilder();
         int at = 0;
@@ -147,24 +144,17 @@ public sealed partial class TextBook : HtmlEbook
     }
 
     static string Label(Match heading) =>
-        Spaces().Replace(WebUtility.HtmlDecode(Tag().Replace(heading.Groups[2].Value, "")), " ").Trim();
+        Spaces.Replace(WebUtility.HtmlDecode(Tag.Replace(heading.Groups[2].Value, "")), " ").Trim();
 
-    [GeneratedRegex(@"<h([1-6])\b[^>]*>(.*?)</h\1>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
-    private static partial Regex Heading();
-    [GeneratedRegex("<[^>]+>")]
-    private static partial Regex Tag();
+    static readonly Regex Heading = new(@"<h([1-6])\b[^>]*>(.*?)</h\1>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex Tag = new("<[^>]+>");
     /// <summary>The first characters of a page, after a byte order mark (UTF-8, read as Latin-1).</summary>
-    [GeneratedRegex(@"^(\u00EF\u00BB\u00BF)?\s*<[!?a-zA-Z]")]
-    private static partial Regex MarkupStart();
+    static readonly Regex MarkupStart = new(@"^(\u00EF\u00BB\u00BF)?\s*<[!?a-zA-Z]");
     /// <summary>Scripts can contain headings. The end of the head is optional, so its tags go and its contents stay.</summary>
-    [GeneratedRegex(@"<!--.*?-->|<(script|style|title)\b[^>]*(?<!/)>.*?</\1\s*>|</?head\b[^>]*>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
-    private static partial Regex NotText();
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Spaces();
-    [GeneratedRegex(@"</t[dh]>(?=\s*<t[dh])")]
-    private static partial Regex CellEnd();
-    [GeneratedRegex(@"<input\b[^>]*type=""checkbox""[^>]*>")]
-    private static partial Regex Checkbox();
+    static readonly Regex NotText = new(@"<!--.*?-->|<(script|style|title)\b[^>]*(?<!/)>.*?</\1\s*>|</?head\b[^>]*>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex Spaces = new(@"\s+");
+    static readonly Regex CellEnd = new(@"</t[dh]>(?=\s*<t[dh])");
+    static readonly Regex Checkbox = new(@"<input\b[^>]*type=""checkbox""[^>]*>");
 
     // ----------------------------------------------------------------- text
     /// <summary>UTF-8 or UTF-16 text; else the Cyrillic code page that gives the most usual letters, or Western European.</summary>
@@ -221,7 +211,7 @@ public sealed partial class TextBook : HtmlEbook
             if (open == "pre") Close();
             var trimmed = line.TrimStart();
             bool alone = (i == 0 || lines[i - 1].Length == 0) && (i == lines.Length - 1 || lines[i + 1].Length == 0);
-            if (!goesOn[i] && trimmed.Length < 80 && (alone || lineIsParagraph) && ChapterLine().IsMatch(trimmed))
+            if (!goesOn[i] && trimmed.Length < 80 && (alone || lineIsParagraph) && ChapterLine.IsMatch(trimmed))
             {
                 Close();
                 sb.Append("<h2>").Append(WebUtility.HtmlEncode(trimmed)).Append("</h2>\n");
@@ -229,16 +219,16 @@ public sealed partial class TextBook : HtmlEbook
             }
             // in cut text only the first line of a paragraph may be indented
             bool indented = trimmed.Length < line.Length && i > 0 && lines[i - 1].Length > 0 && !char.IsWhiteSpace(lines[i - 1][0]);
-            if (!goesOn[i] && (lineIsParagraph || (wrapped && (indented || ListItem().IsMatch(trimmed))))) Close();
+            if (!goesOn[i] && (lineIsParagraph || (wrapped && (indented || ListItem.IsMatch(trimmed))))) Close();
             if (open == null) sb.Append("<p>");
             else if (!goesOn[i] && !wrapped) sb.Append("<br/>\n");
             else if (sb.Length > 1 && sb[^1] is '-' or '\u00AD' && char.IsLetter(sb[^2]) && char.IsLower(trimmed[0]))
             {
                 // "ca-" + "lm" is one word, "well-" + "known" keeps its hyphen
-                words ??= Word().Matches(text).Select(m => m.Value.ToLowerInvariant()).ToHashSet();
+                words ??= Word.Matches(text).Select(m => m.Value.ToLowerInvariant()).ToHashSet();
                 int from = sb.Length - 1;
                 while (from > 0 && char.IsLetter(sb[from - 1])) from--;
-                var whole = sb.ToString(from, sb.Length - 1 - from) + Word().Match(trimmed).Value;
+                var whole = sb.ToString(from, sb.Length - 1 - from) + Word.Match(trimmed).Value;
                 if (goesOn[i] || sb[^1] == '\u00AD' || words.Contains(whole.ToLowerInvariant())) sb.Length--;
             }
             else sb.Append('\n');
@@ -320,7 +310,7 @@ public sealed partial class TextBook : HtmlEbook
     {
         var goesOn = new bool[lines.Length];
         bool Ends(string l) => ".!?:;…\"”»".Contains(l[^1]);
-        bool Continues(string a, string b) => !Ends(a) && char.IsLower(b.TrimStart()[0]) && !ChapterLine().IsMatch(a.TrimStart());
+        bool Continues(string a, string b) => !Ends(a) && char.IsLower(b.TrimStart()[0]) && !ChapterLine.IsMatch(a.TrimStart());
         var blocks = Blocks(lines).Where(b => !keep[b.From] && !keep[b.To - 1]).ToList();
         foreach (var (from, to) in blocks)
         {
@@ -329,14 +319,14 @@ public sealed partial class TextBook : HtmlEbook
             bool prose = false; // verse has no sentence that starts in the middle of a line, and no split words
             for (int i = from; i < to; i++)
             {
-                prose |= SentenceInside().IsMatch(lines[i]);
+                prose |= SentenceInside.IsMatch(lines[i]);
                 if (i == from || !Continues(lines[i - 1], lines[i])) continue;
                 lower++;
                 prose |= lines[i - 1][^1] == '-';
             }
             if (!prose || 2 * lower < to - from - 1) continue;
             for (int i = from + 1; i < to; i++)
-                goesOn[i] = !keep[i] && !keep[i - 1] && !ListItem().IsMatch(lines[i].TrimStart()) && !(Ends(lines[i - 1]) && lines[i][0] == ' ');
+                goesOn[i] = !keep[i] && !keep[i - 1] && !ListItem.IsMatch(lines[i].TrimStart()) && !(Ends(lines[i - 1]) && lines[i][0] == ' ');
         }
         // an empty line in the middle of a sentence: only if the pieces give a complete sentence at the end
         for (int first = 0, last; first < blocks.Count; first = last + 1)
@@ -356,12 +346,8 @@ public sealed partial class TextBook : HtmlEbook
         }
     }
 
-    [GeneratedRegex(@"^([-*•]|\d{1,3}[.)])\s+\S")]
-    private static partial Regex ListItem();
-    [GeneratedRegex(@"\p{Ll}[.!?]\s+\p{Lu}")]
-    private static partial Regex SentenceInside();
-    [GeneratedRegex(@"\p{L}+")]
-    private static partial Regex Word();
-    [GeneratedRegex(@"^(((chapter|part|book|kapitel|teil|глава|часть|книга|раздзел|частка|кніга)\s+([\dIVXLC]+|\p{L}+)\b)|(prologue|epilogue|prolog|epilog|vorwort|nachwort|пролог|эпилог|предисловие|послесловие|пралог|эпілог|прадмова)\.?$)", RegexOptions.IgnoreCase)]
-    private static partial Regex ChapterLine();
+    static readonly Regex ListItem = new(@"^([-*•]|\d{1,3}[.)])\s+\S");
+    static readonly Regex SentenceInside = new(@"\p{Ll}[.!?]\s+\p{Lu}");
+    static readonly Regex Word = new(@"\p{L}+");
+    static readonly Regex ChapterLine = new(@"^(((chapter|part|book|kapitel|teil|глава|часть|книга|раздзел|частка|кніга)\s+([\dIVXLC]+|\p{L}+)\b)|(prologue|epilogue|prolog|epilog|vorwort|nachwort|пролог|эпилог|предисловие|послесловие|пралог|эпілог|прадмова)\.?$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

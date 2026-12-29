@@ -6,7 +6,7 @@ using Folio.Formats;
 namespace Folio.Reading;
 
 /// <summary>Programs outside folio: the user's commands and converters, image viewer, dictionary and text-to-speech.</summary>
-public static partial class External
+public static class External
 {
     static readonly string[] ViewerPresets = ["feh", "imv", "gio", "gnome-open", "gvfs-open", "xdg-open", "kde-open", "firefox"];
     static readonly string[] DictPresets = ["wkdict", "sdcv", "dict"];
@@ -37,7 +37,7 @@ public static partial class External
     /// <exception cref="InvalidOperationException">The program is not there, or a value is not safe for it.</exception>
     public static ProcessStartInfo Command(string line, Func<string, string?> value)
     {
-        var parts = Argument().Matches(line).Select(m => m.Value.Replace("\"", "")).ToList();
+        var parts = Argument.Matches(line).Select(m => m.Value.Replace("\"", "")).ToList();
         if (parts.Count == 0) throw new InvalidOperationException("The command is empty");
         var exe = Which(parts[0]) ?? throw new InvalidOperationException($"Program not found: {parts[0]}");
         // cmd.exe reads its arguments again as a command line, whatever quotes they have
@@ -45,7 +45,7 @@ public static partial class External
             || Path.GetFileName(exe).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase));
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
         foreach (var part in parts.Skip(1))
-            psi.ArgumentList.Add(Placeholder().Replace(part, m =>
+            psi.ArgumentList.Add(Placeholder.Replace(part, m =>
             {
                 var v = value(m.Groups[1].Value);
                 if (batch && v != null && v.AsSpan().IndexOfAny("\"%&|<>^\r\n") >= 0)
@@ -55,10 +55,8 @@ public static partial class External
         return psi;
     }
 
-    [GeneratedRegex("""(?:"[^"]*"|[^\s"])+""")]
-    private static partial Regex Argument();
-    [GeneratedRegex(@"\{(\w+)\}")]
-    private static partial Regex Placeholder();
+    static readonly Regex Argument = new("""(?:"[^"]*"|[^\s"])+""");
+    static readonly Regex Placeholder = new(@"\{(\w+)\}");
 
     static Process StartHidden(ProcessStartInfo psi)
     {
@@ -99,10 +97,9 @@ public static partial class External
 
     /// <summary>The output of a program as text, without the codes that control a terminal.</summary>
     public static string Decode(byte[] output) => Plain(TextBook.DecodeText(output));
-    static string Plain(string text) => Control().Replace(text.Replace("\t", "    "), "");
+    static string Plain(string text) => Control.Replace(text.Replace("\t", "    "), "");
 
-    [GeneratedRegex(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|[\x00-\x09\x0b-\x1f\x7f-\x9f]")]
-    private static partial Regex Control();
+    static readonly Regex Control = new(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|[\x00-\x09\x0b-\x1f\x7f-\x9f]");
 
     static string FirstWord(string s) => s.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
 

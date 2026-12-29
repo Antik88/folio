@@ -12,7 +12,7 @@ namespace Folio.Formats;
 /// A small version of Mozilla Readability: remove the parts that are never the article, score the
 /// containers by their paragraphs, take the best one, then remove the link boxes inside it.
 /// </summary>
-public static partial class WebArticle
+public static class WebArticle
 {
     /// <summary>Less text than this is not an article (same limit as Readability).</summary>
     const int MinText = 500;
@@ -116,7 +116,7 @@ public static partial class WebArticle
     static bool IsBlock(XElement e) => Block.Contains(e.Name.LocalName);
     static bool IsHeading(XElement e) => e.Name.LocalName is ['h', >= '1' and <= '6'];
     static bool Inside(XElement e, params string[] names) => e.Ancestors().Any(a => names.Contains(a.Name.LocalName));
-    static string TextOf(XElement e) => SpaceRx().Replace(e.Value, " ").Trim();
+    static string TextOf(XElement e) => SpaceRx.Replace(e.Value, " ").Trim();
 
     /// <summary>Share of the text that is in links. Links inside the page (footnotes) count less.</summary>
     static double LinkDensity(XElement e)
@@ -160,10 +160,10 @@ public static partial class WebArticle
             case "html" or "body" or "main" or "pre" or "code": return false;
         }
         if (Inside(e, "pre", "code")) return false;
-        if (e.Attribute("hidden") != null || Attr(e, "aria-hidden") == "true" && !Inside(e, "td") || HiddenRx().IsMatch(Attr(e, "style"))) return true;
+        if (e.Attribute("hidden") != null || Attr(e, "aria-hidden") == "true" && !Inside(e, "td") || HiddenRx.IsMatch(Attr(e, "style"))) return true;
         if (Attr(e, "aria-modal") == "true" || Attr(e, "role") is "navigation" or "menu" or "menubar" or "dialog" or "alertdialog" or "complementary" or "contentinfo") return true;
         if (IsSideText(e)) return false;
-        return byName && !IsHeading(e) && JunkNameRx().IsMatch(Attr(e, "class") + " " + Attr(e, "id"))
+        return byName && !IsHeading(e) && JunkNameRx.IsMatch(Attr(e, "class") + " " + Attr(e, "id"))
             && !e.Descendants().Any(d => d.Name == "h1" || d.Name == "main"); // a wrapper of the page
     }
 
@@ -270,7 +270,7 @@ public static partial class WebArticle
     {
         foreach (var name in new[] { "author", "article:author" })
             if (Meta(page, name) is { } a && !a.Contains('/') && !a.StartsWith('@')) return a; // not a profile address
-        if (JsonAuthorRx().Match(html) is { Success: true } m)
+        if (JsonAuthorRx.Match(html) is { Success: true } m)
         {
             try { return NullIfEmpty(JsonSerializer.Deserialize<string>(m.Groups[1].Value)); }
             catch (JsonException) { }
@@ -281,21 +281,17 @@ public static partial class WebArticle
 
     static string? Meta(XElement page, string name) => page.Descendants("meta")
         .Where(m => (Attr(m, "property") + Attr(m, "name")).Equals(name, StringComparison.OrdinalIgnoreCase))
-        .Select(m => NullIfEmpty(SpaceRx().Replace(Attr(m, "content"), " "))).FirstOrDefault(c => c != null);
+        .Select(m => NullIfEmpty(SpaceRx.Replace(Attr(m, "content"), " "))).FirstOrDefault(c => c != null);
 
     static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex SpaceRx();
+    static readonly Regex SpaceRx = new(@"\s+");
 
-    [GeneratedRegex(@"display\s*:\s*none|visibility\s*:\s*hidden", RegexOptions.IgnoreCase)]
-    private static partial Regex HiddenRx();
+    static readonly Regex HiddenRx = new(@"display\s*:\s*none|visibility\s*:\s*hidden", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // whole words of a class or an id ("related-posts", "post_footer"), but not a state of the page ("has-sidebar").
     // "workshop-hint" is the course advertisement in the articles of angular.de and its sister sites.
-    [GeneratedRegex(@"(?<![a-z])(?<!\b(?:has|with|without|no|is)-)(?:ads?|advert(?:s|isement|ising)?|sponsor(?:ed)?|promo|banner|breadcrumbs?|comments?|commentlist|disqus|cookies?|consent|gdpr|related|recommend(?:ed|ations)|newsletter|subscribe|paywall|pagination|pager|popup|modal|rss|share|sharing|sharedaddy|social|sidebar|menu|nav|navbar|navbox|footer|noprint|nocontent|editsection|outbrain|taboola|workshop-hint)(?![a-z])", RegexOptions.IgnoreCase)]
-    private static partial Regex JunkNameRx();
+    static readonly Regex JunkNameRx = new(@"(?<![a-z])(?<!\b(?:has|with|without|no|is)-)(?:ads?|advert(?:s|isement|ising)?|sponsor(?:ed)?|promo|banner|breadcrumbs?|comments?|commentlist|disqus|cookies?|consent|gdpr|related|recommend(?:ed|ations)|newsletter|subscribe|paywall|pagination|pager|popup|modal|rss|share|sharing|sharedaddy|social|sidebar|menu|nav|navbar|navbox|footer|noprint|nocontent|editsection|outbrain|taboola|workshop-hint)(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"""author""\s*:\s*(?:\[\s*)?\{[^{}]*?""name""\s*:\s*(""(?:\\.|[^""\\])*"")")]
-    private static partial Regex JsonAuthorRx();
+    static readonly Regex JsonAuthorRx = new(@"""author""\s*:\s*(?:\[\s*)?\{[^{}]*?""name""\s*:\s*(""(?:\\.|[^""\\])*"")");
 }

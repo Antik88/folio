@@ -14,7 +14,7 @@ namespace Folio.Formats;
 /// PDF: a PDF has only letters at positions, so the paragraphs, headings and columns are a good guess.
 /// Pages are read when their chapter is needed, because this takes time in a long book.
 /// </summary>
-public sealed partial class PdfBook : HtmlEbook
+public sealed class PdfBook : HtmlEbook
 {
     const int PagesPerChapter = 20, LongChapter = 50;
 
@@ -77,17 +77,14 @@ public sealed partial class PdfBook : HtmlEbook
     {
         // converters write their own name or the file name as the title
         var title = pdf.Information.Title?.Trim();
-        if (string.IsNullOrEmpty(title) || JunkTitle().IsMatch(title)) title = null;
+        if (string.IsNullOrEmpty(title) || JunkTitle.IsMatch(title)) title = null;
         var author = pdf.Information.Author?.Trim();
         return new BookMeta(Title: title, Creator: string.IsNullOrEmpty(author) ? null : author, Description: pdf.Information.Subject);
     }
 
-    [GeneratedRegex(@"^(microsoft word|untitled|document\d*$)|\.(docx?|indd|tex|dvi|qxd|pdf|rtf)$", RegexOptions.IgnoreCase)]
-    private static partial Regex JunkTitle();
-    [GeneratedRegex(@"\d+")]
-    private static partial Regex Digits();
-    [GeneratedRegex(@"^\W*(page|seite|стр\.?|с\.?)?\W*(\d+|[ivxlc]+)\W*((of|von|из|/)\W*\d+\W*)?$", RegexOptions.IgnoreCase)]
-    private static partial Regex PageNumber();
+    static readonly Regex JunkTitle = new(@"^(microsoft word|untitled|document\d*$)|\.(docx?|indd|tex|dvi|qxd|pdf|rtf)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex Digits = new(@"\d+");
+    static readonly Regex PageNumber = new(@"^\W*(page|seite|стр\.?|с\.?)?\W*(\d+|[ivxlc]+)\W*((of|von|из|/)\W*\d+\W*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public override int ChapterCount => _starts.Count;
     public override byte[]? GetCover() => null;
@@ -224,7 +221,7 @@ public sealed partial class PdfBook : HtmlEbook
             for (int i = 1; i < row.Count; i++)
             {
                 // "1.     Title" has a wide gap too
-                bool wide = row[i].BoundingBox.Left - row[i - 1].BoundingBox.Right > size * 2.5 && !(cells.Count == 1 && Number().IsMatch(cells[0].Text.ToString()));
+                bool wide = row[i].BoundingBox.Left - row[i - 1].BoundingBox.Right > size * 2.5 && !(cells.Count == 1 && Number.IsMatch(cells[0].Text.ToString()));
                 if (wide) cells.Add(new Cell(row[i]));
                 else
                 {
@@ -237,7 +234,7 @@ public sealed partial class PdfBook : HtmlEbook
                 Text = TextOf(cells), Size = size, Row = cells.Count > 1, Cells = cells, Baseline = Baseline(row[0]),
                 Left = row[0].BoundingBox.Left, Right = row.Max(w => w.BoundingBox.Right),
                 Bottom = row.Min(w => w.BoundingBox.Bottom), Top = row.Max(w => w.BoundingBox.Top),
-                Mono = row.All(w => Mono().IsMatch(w.FontName ?? "")),
+                Mono = row.All(w => Mono.IsMatch(w.FontName ?? "")),
             });
         }
         JoinCells(lines);
@@ -246,7 +243,7 @@ public sealed partial class PdfBook : HtmlEbook
         return lines;
     }
 
-    static string TextOf(List<Cell> cells) => Spaces().Replace(string.Join(" | ", cells.Select(c => c.Text)), " ").Trim();
+    static string TextOf(List<Cell> cells) => Spaces.Replace(string.Join(" | ", cells.Select(c => c.Text)), " ").Trim();
 
     /// <summary>
     /// The second line of a cell goes into the row above. It is one only if it leaves two or more cells empty, fits into the
@@ -290,14 +287,10 @@ public sealed partial class PdfBook : HtmlEbook
     static double Baseline(Word w) => w.Letters[0].StartBaseLine.Y;
     static double SizeOf(Word w) => w.Letters[0].PointSize;
 
-    [GeneratedRegex("mono|courier|consol|menlo|typewriter|cmtt|inconsolata", RegexOptions.IgnoreCase)]
-    private static partial Regex Mono();
-    [GeneratedRegex(@"^([•▪◦‣\uF0B7–—*-]|\(?([\d.]{1,8}|[a-zA-Z])[.)]|[\d.]{1,8})$")]
-    private static partial Regex Number();
-    [GeneratedRegex(@"^([•▪◦‣\uF0B7–—*-]|\(?(\d{1,2}|[a-z])[.)])\s")]
-    private static partial Regex ListItem();
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Spaces();
+    static readonly Regex Mono = new("mono|courier|consol|menlo|typewriter|cmtt|inconsolata", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex Number = new(@"^([•▪◦‣\uF0B7–—*-]|\(?([\d.]{1,8}|[a-zA-Z])[.)]|[\d.]{1,8})$");
+    static readonly Regex ListItem = new(@"^([•▪◦‣\uF0B7–—*-]|\(?(\d{1,2}|[a-z])[.)])\s");
+    static readonly Regex Spaces = new(@"\s+");
 
     // ---------------------------------------------------------- paragraphs
     sealed class Part(string tag, Line line, int page)
@@ -306,7 +299,7 @@ public sealed partial class PdfBook : HtmlEbook
         public readonly StringBuilder Text = new(line.Text.Replace('\uF0B7', '•'));
         public readonly Line First = line;
         public readonly int Page = page;
-        public readonly bool Item = ListItem().IsMatch(line.Text);
+        public readonly bool Item = ListItem.IsMatch(line.Text);
         public Line Last = line;
     }
 
@@ -323,9 +316,9 @@ public sealed partial class PdfBook : HtmlEbook
         // code in a book has a typewriter font; if most of the text has one, it is not code
         bool code = pages.Sum(p => p.Lines.Count(l => l.Mono)) < pages.Sum(p => p.Lines.Count) / 2;
         // running titles: the same line at the top or bottom of many pages
-        var repeated = pages.SelectMany(p => Edges(p).SelectMany(e => e).SelectMany(r => r).Select(l => Digits().Replace(l.Text, "#")).Distinct())
+        var repeated = pages.SelectMany(p => Edges(p).SelectMany(e => e).SelectMany(r => r).Select(l => Digits.Replace(l.Text, "#")).Distinct())
             .GroupBy(t => t).Where(g => g.Count() >= 3).Select(g => g.Key).ToHashSet();
-        bool Running(Line l) => PageNumber().IsMatch(l.Text) || repeated.Contains(Digits().Replace(l.Text, "#"));
+        bool Running(Line l) => PageNumber.IsMatch(l.Text) || repeated.Contains(Digits.Replace(l.Text, "#"));
 
         var html = new StringBuilder();
         if (Libraries.NoAsianPdf && pages.Any(p => p.MissingText))
@@ -389,7 +382,7 @@ public sealed partial class PdfBook : HtmlEbook
         if (line.Row || last.Row || Math.Abs(line.Size - last.Size) > 1) return false;
         if (open.Tag == "h2") return samePlace && down < line.Size * 1.8;
         bool ended = ".!?:…”»\"".Contains(last.Text[^1]);
-        if (ListItem().IsMatch(line.Text) && (ended || open.Item || samePlace)) return false;
+        if (ListItem.IsMatch(line.Text) && (ended || open.Item || samePlace)) return false;
         if (!samePlace) return !ended && char.IsLower(line.Text[0]); // the next column or page
         if (down > step * 1.35) return false;
         double em = line.Size;

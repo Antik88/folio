@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Folio.Formats.Mobi;
 
 /// <summary>Turns KF8 raw markup into one chapter per reconstructed XHTML file, plus TOC.</summary>
-internal static partial class Kf8Builder
+internal static class Kf8Builder
 {
     private sealed record Frag(long InsertPos, string AidText, long FileNum, long SeqNum, long StartPos, long Length);
 
@@ -97,7 +97,7 @@ internal static partial class Kf8Builder
         for (int i = 0; i < parts.Count; i++)
         {
             anchors.Add(new Dictionary<int, string>());
-            var bm = HtmlUtil.BodyOpenRx().Match(parts[i]);
+            var bm = HtmlUtil.BodyOpenRx.Match(parts[i]);
             bodyStarts[i] = bm.Success ? bm.Index + bm.Length : 0;
         }
         var resolved = new Dictionary<long, Target?>();
@@ -140,7 +140,7 @@ internal static partial class Kf8Builder
                     string tag = s.Substring(tagStart, tagEnd - tagStart + 1);
                     if (!tag.StartsWith("</", StringComparison.Ordinal))
                     {
-                        var im = IdInTagRx().Match(tag);
+                        var im = IdInTagRx.Match(tag);
                         if (im.Success && im.Groups[1].Value.Length > 0)
                             return new Target { Part = pi, Id = im.Groups[1].Value, AtStart = OnlyTagsBetween(s, bodyStart, tagStart) };
                     }
@@ -178,7 +178,7 @@ internal static partial class Kf8Builder
         // Link targets
         var linkIds = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var part in parts)
-            foreach (Match m in PosFidRx().Matches(part))
+            foreach (Match m in PosFidRx.Matches(part))
             {
                 string key = m.Groups[1].Value + ":" + m.Groups[2].Value;
                 if (linkIds.ContainsKey(key)) continue;
@@ -193,9 +193,9 @@ internal static partial class Kf8Builder
         for (int i = 0; i < parts.Count; i++)
         {
             string s = HtmlUtil.InsertAt(parts[i], anchors[i].Select(kv => (kv.Key, $"<a id=\"{kv.Value}\"></a>")));
-            s = PosFidRx().Replace(s, m => linkIds.TryGetValue(m.Groups[1].Value + ":" + m.Groups[2].Value, out var href) ? href : "#");
-            s = SvgFlowImgRx().Replace(s, m => InlineSvgFlow(Flow((int)Base32.Decode(m.Groups[1].ValueSpan))) ?? m.Value);
-            s = EmbedRx().Replace(s, m =>
+            s = PosFidRx.Replace(s, m => linkIds.TryGetValue(m.Groups[1].Value + ":" + m.Groups[2].Value, out var href) ? href : "#");
+            s = SvgFlowImgRx.Replace(s, m => InlineSvgFlow(Flow((int)Base32.Decode(m.Groups[1].ValueSpan))) ?? m.Value);
+            s = EmbedRx.Replace(s, m =>
             {
                 long n = Base32.Decode(m.Groups[1].ValueSpan);
                 return n > 0 ? MobiDocument.ImageName(db, firstImage, (int)n) : m.Value;
@@ -218,7 +218,7 @@ internal static partial class Kf8Builder
     {
         int svg = flow.IndexOf("<svg", StringComparison.OrdinalIgnoreCase);
         if (svg < 0) return null;
-        var images = SvgImageHrefRx().Matches(flow);
+        var images = SvgImageHrefRx.Matches(flow);
         if (images.Count == 1)
             return $"<img src=\"{images[0].Groups[1].Value}\" alt=\"\"/>";
         return flow[svg..];
@@ -260,18 +260,13 @@ internal static partial class Kf8Builder
         return true;
     }
 
-    [GeneratedRegex(@"<img\b[^>]*?\bsrc\s*=\s*[""']kindle:flow:([0-9A-V]+)\?mime=image/svg\+xml[""'][^>]*>", RegexOptions.IgnoreCase)]
-    private static partial Regex SvgFlowImgRx();
+    static readonly Regex SvgFlowImgRx = new(@"<img\b[^>]*?\bsrc\s*=\s*[""']kindle:flow:([0-9A-V]+)\?mime=image/svg\+xml[""'][^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<image\b[^>]*?\bhref\s*=\s*[""'](kindle:embed:[0-9A-V]+[^""']*)[""']", RegexOptions.IgnoreCase)]
-    private static partial Regex SvgImageHrefRx();
+    static readonly Regex SvgImageHrefRx = new(@"<image\b[^>]*?\bhref\s*=\s*[""'](kindle:embed:[0-9A-V]+[^""']*)[""']", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"\s(?:id|name)\s*=\s*[""']([^""']*)[""']", RegexOptions.IgnoreCase)]
-    private static partial Regex IdInTagRx();
+    static readonly Regex IdInTagRx = new(@"\s(?:id|name)\s*=\s*[""']([^""']*)[""']", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"kindle:pos:fid:([0-9A-V]+):off:([0-9A-V]+)[^""'\s>]*")]
-    private static partial Regex PosFidRx();
+    static readonly Regex PosFidRx = new(@"kindle:pos:fid:([0-9A-V]+):off:([0-9A-V]+)[^""'\s>]*");
 
-    [GeneratedRegex(@"kindle:embed:([0-9A-V]+)(?:\?mime=[^""'\)\s>]*)?", RegexOptions.IgnoreCase)]
-    private static partial Regex EmbedRx();
+    static readonly Regex EmbedRx = new(@"kindle:embed:([0-9A-V]+)(?:\?mime=[^""'\)\s>]*)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

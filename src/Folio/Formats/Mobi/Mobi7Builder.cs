@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Folio.Formats.Mobi;
 
 /// <summary>Turns MOBI6/7 raw markup (one big HTML document) into chapters + TOC.</summary>
-internal static partial class Mobi7Builder
+internal static class Mobi7Builder
 {
     public static (List<string> Chapters, List<TocEntry> Toc) Build(PalmDatabase db, MobiHeader h, byte[] raw, int firstImage)
     {
@@ -18,7 +18,7 @@ internal static partial class Mobi7Builder
 
         // 1. Collect every byte position that is a link target and insert an anchor there.
         var positions = new HashSet<int>();
-        foreach (Match m in FileposTargetRx().Matches(s))
+        foreach (Match m in FileposTargetRx.Matches(s))
             if (int.TryParse(m.Groups[1].ValueSpan, out int p)) positions.Add(p);
         foreach (var e in ncx)
             if (e.Pos > 0 && e.Pos <= s.Length) positions.Add((int)e.Pos);
@@ -34,26 +34,26 @@ internal static partial class Mobi7Builder
         s = HtmlUtil.InsertAt(s, anchors.Select(kv => (kv.Key, kv.Value.ToString())));
 
         // 2. Links: <a filepos=123> -> <a href="#filepos123">
-        s = FileposLinkRx().Replace(s, m => $"<a{m.Groups[1].Value}href=\"#filepos{m.Groups[2].Value}\"{m.Groups[3].Value}>");
+        s = FileposLinkRx.Replace(s, m => $"<a{m.Groups[1].Value}href=\"#filepos{m.Groups[2].Value}\"{m.Groups[3].Value}>");
 
-        s = EmptyAnchorRx().Replace(s, "");
+        s = EmptyAnchorRx.Replace(s, "");
 
         // 3. Images: recindex -> src
-        s = ImgTagRx().Replace(s, m =>
+        s = ImgTagRx.Replace(s, m =>
         {
             string tag = m.Value;
-            var rm = RecIndexRx().Match(tag);
+            var rm = RecIndexRx.Match(tag);
             if (!rm.Success || !int.TryParse(rm.Groups[1].ValueSpan, out int n)) return tag;
             string src = $"src=\"{MobiDocument.ImageName(db, firstImage, n)}\"";
-            tag = SrcAttrRx().Replace(tag, "");
-            return RecIndexRx().Replace(tag, src, 1);
+            tag = SrcAttrRx.Replace(tag, "");
+            return RecIndexRx.Replace(tag, src, 1);
         });
 
         string html = h.Encoding.GetString(Encoding.Latin1.GetBytes(s));
 
         // 4. Split the body on page breaks.
         string body = HtmlUtil.ExtractBody(html);
-        var chunks = PageBreakRx().Split(body);
+        var chunks = PageBreakRx.Split(body);
         var chapters = new List<string>();
         string pending = "";
         foreach (var chunk in chunks)
@@ -79,7 +79,7 @@ internal static partial class Mobi7Builder
         // 5. TOC
         var idToChapter = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < chapters.Count; i++)
-            foreach (Match m in FileposIdRx().Matches(chapters[i]))
+            foreach (Match m in FileposIdRx.Matches(chapters[i]))
                 idToChapter.TryAdd(m.Groups[1].Value, i);
 
         var toc = new List<TocEntry>();
@@ -98,32 +98,24 @@ internal static partial class Mobi7Builder
         return (chapters, toc);
     }
 
-    [GeneratedRegex(@"<[^<>]+filepos=['""]?0*(\d+)[^<>]*>", RegexOptions.IgnoreCase)]
-    private static partial Regex FileposTargetRx();
+    static readonly Regex FileposTargetRx = new(@"<[^<>]+filepos=['""]?0*(\d+)[^<>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<a([^>]*?)filepos=['""]?0*(\d+)['""]?([^>]*?)>", RegexOptions.IgnoreCase)]
-    private static partial Regex FileposLinkRx();
+    static readonly Regex FileposLinkRx = new(@"<a([^>]*?)filepos=['""]?0*(\d+)['""]?([^>]*?)>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<a\s*/>|<a\s*>\s*</a>", RegexOptions.IgnoreCase)]
-    private static partial Regex EmptyAnchorRx();
+    static readonly Regex EmptyAnchorRx = new(@"<a\s*/>|<a\s*>\s*</a>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<img\b[^>]*>", RegexOptions.IgnoreCase)]
-    private static partial Regex ImgTagRx();
+    static readonly Regex ImgTagRx = new(@"<img\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"\brecindex\s*=\s*['""]?0*(\d+)['""]?", RegexOptions.IgnoreCase)]
-    private static partial Regex RecIndexRx();
+    static readonly Regex RecIndexRx = new(@"\brecindex\s*=\s*['""]?0*(\d+)['""]?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"\ssrc\s*=\s*(""[^""]*""|'[^']*'|[^\s>]+)", RegexOptions.IgnoreCase)]
-    private static partial Regex SrcAttrRx();
+    static readonly Regex SrcAttrRx = new(@"\ssrc\s*=\s*(""[^""]*""|'[^']*'|[^\s>]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"</?mbp:pagebreak\b[^>]*>", RegexOptions.IgnoreCase)]
-    private static partial Regex PageBreakRx();
+    static readonly Regex PageBreakRx = new(@"</?mbp:pagebreak\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"\bid=""(filepos\d+)""")]
-    private static partial Regex FileposIdRx();
+    static readonly Regex FileposIdRx = new(@"\bid=""(filepos\d+)""");
 }
 
-internal static partial class HtmlUtil
+internal static class HtmlUtil
 {
     /// <summary>
     /// Moves an insertion point out of a tag (to just after its '&gt;') and off a UTF-8 continuation byte.
@@ -163,7 +155,7 @@ internal static partial class HtmlUtil
 
     public static string ExtractBody(string html)
     {
-        var m = BodyOpenRx().Match(html);
+        var m = BodyOpenRx.Match(html);
         int start = m.Success ? m.Index + m.Length : 0;
         int end = html.LastIndexOf("</body", StringComparison.OrdinalIgnoreCase);
         if (end < start)
@@ -178,7 +170,7 @@ internal static partial class HtmlUtil
             if (headEnd >= 0 && headEnd < end) start = headEnd + 7;
             else
             {
-                var hm = HtmlOpenRx().Match(html);
+                var hm = HtmlOpenRx.Match(html);
                 if (hm.Success && hm.Index + hm.Length <= end) start = hm.Index + hm.Length;
             }
         }
@@ -190,27 +182,22 @@ internal static partial class HtmlUtil
 
     public static bool IsVisuallyEmpty(string html)
     {
-        if (MediaRx().IsMatch(html)) return false;
-        string text = TagRx().Replace(html, "");
+        if (MediaRx.IsMatch(html)) return false;
+        string text = TagRx.Replace(html, "");
         foreach (char c in System.Net.WebUtility.HtmlDecode(text))
             if (!char.IsWhiteSpace(c) && c != '\u00A0' && c != '\u200B' && c != '\uFEFF') return false;
         return true;
     }
 
-    public static bool HasId(string html) => IdAttrRx().IsMatch(html);
+    public static bool HasId(string html) => IdAttrRx.IsMatch(html);
 
-    [GeneratedRegex(@"<body\b[^>]*>", RegexOptions.IgnoreCase)]
-    public static partial Regex BodyOpenRx();
+    public static readonly Regex BodyOpenRx = new(@"<body\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<html\b[^>]*>", RegexOptions.IgnoreCase)]
-    private static partial Regex HtmlOpenRx();
+    static readonly Regex HtmlOpenRx = new(@"<html\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<(img|svg|image|object|hr)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex MediaRx();
+    static readonly Regex MediaRx = new(@"<(img|svg|image|object|hr)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    [GeneratedRegex(@"<[^>]*>")]
-    private static partial Regex TagRx();
+    static readonly Regex TagRx = new(@"<[^>]*>");
 
-    [GeneratedRegex(@"\s(id|name)\s*=", RegexOptions.IgnoreCase)]
-    private static partial Regex IdAttrRx();
+    static readonly Regex IdAttrRx = new(@"\s(id|name)\s*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

@@ -20,10 +20,25 @@ namespace Folio.Browser;
 /// <summary>An RGB image, 3 bytes per pixel.</summary>
 public sealed class RgbImage
 {
-    /// <summary>The formats that folio reads. The package has no code for others: build/pack.cs removes it.</summary>
-    public static readonly Configuration Formats = new(new JpegConfigurationModule(), new PngConfigurationModule(),
-        new GifConfigurationModule(), new BmpConfigurationModule(), new WebpConfigurationModule());
+    /// <summary>The formats that folio reads. The package has no code for others, or to write these: build/pack.cs removes it.</summary>
+    public static readonly Configuration Formats = Readers();
     static readonly DecoderOptions Options = new() { Configuration = Formats, MaxFrames = 1, SkipMetadata = true };
+
+    static Configuration Readers()
+    {
+        var formats = new Configuration();
+        void Add(IImageFormat format, IImageFormatDetector detector, IImageDecoder decoder)
+        {
+            formats.ImageFormatsManager.AddImageFormatDetector(detector);
+            formats.ImageFormatsManager.SetDecoder(format, decoder);
+        }
+        Add(JpegFormat.Instance, new JpegImageFormatDetector(), JpegDecoder.Instance);
+        Add(PngFormat.Instance, new PngImageFormatDetector(), PngDecoder.Instance);
+        Add(GifFormat.Instance, new GifImageFormatDetector(), GifDecoder.Instance);
+        Add(BmpFormat.Instance, new BmpImageFormatDetector(), BmpDecoder.Instance);
+        Add(WebpFormat.Instance, new WebpImageFormatDetector(), WebpDecoder.Instance);
+        return formats;
+    }
 
     public readonly int Width, Height;
     public readonly byte[] Data;

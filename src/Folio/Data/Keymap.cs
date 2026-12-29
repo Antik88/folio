@@ -7,7 +7,7 @@ namespace Folio.Data;
 /// Key bindings of one part of folio: action → keys, separated by spaces ("j &lt;Down&gt;").
 /// A key is a character, a name ("&lt;C-d&gt;") or several of them pressed one after another ("gg").
 /// </summary>
-public sealed partial class Keymap
+public sealed class Keymap
 {
     // For Upgrade, the first key is the one that older keys.json files list; the others were fixed in the code.
     public static readonly (string Action, string Default)[] Reader =
@@ -107,13 +107,12 @@ public sealed partial class Keymap
 
     static List<string> Ids(string? spec) => Split(spec).Select(Parse).OfType<string>().Distinct().ToList();
 
-    [GeneratedRegex("<[^<>]+>|.")]
-    private static partial Regex KeyPattern();
+    static readonly Regex KeyPattern = new("<[^<>]+>|.");
 
     /// <summary>"gg" → "g\tg"; null when it is not a key. Digits are counts, so nothing starts with one.</summary>
     static string? Parse(string token)
     {
-        var parts = KeyPattern().Matches(token).Select(m => m.Value).ToList();
+        var parts = KeyPattern.Matches(token).Select(m => m.Value).ToList();
         if (char.IsAsciiDigit(token[0]) || parts.Count > 1 && parts.Contains("<")) return null; // "<C-d" without the end
         var keys = parts.Select(p => p.Length == 1 ? p : Names.GetValueOrDefault(p)).ToList();
         return keys.Contains(null) ? null : string.Join(Then, keys);

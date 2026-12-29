@@ -24,7 +24,7 @@ public interface IEbook : IDisposable
     byte[]? GetCover();
 }
 
-public static partial class Ebooks
+public static class Ebooks
 {
     /// <summary>One kind of file. Meta and Cover read only what the library needs; without them it shows the file name.</summary>
     sealed record Format(string[] Extensions, Func<string, IEbook> Open, Func<string, BookMeta?>? Meta = null, Func<string, byte[]?>? Cover = null);
@@ -129,12 +129,11 @@ public static partial class Ebooks
     static string? Clean(string? s)
     {
         if (s == null) return null;
-        s = WhitespaceRx().Replace(s, " ").Trim();
+        s = WhitespaceRx.Replace(s, " ").Trim();
         return s.Length == 0 ? null : s;
     }
 
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex WhitespaceRx();
+    static readonly Regex WhitespaceRx = new(@"\s+");
 
     // ------------------------------------------------------------- XML helpers
     static Ebooks() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -172,7 +171,7 @@ public static partial class Ebooks
             catch (Exception e) when (e is ArgumentException or NotSupportedException) { }
         }
         var head = Encoding.ASCII.GetString(data, 0, Math.Min(data.Length, 1024));
-        var m = CharsetRx().Match(head);
+        var m = CharsetRx.Match(head);
         if (m.Success)
         {
             try
@@ -185,8 +184,7 @@ public static partial class Ebooks
         return Encoding.UTF8.GetString(data);
     }
 
-    [GeneratedRegex(@"(?:encoding|charset)\s*=\s*[""']?([A-Za-z0-9_\-]+)", RegexOptions.IgnoreCase)]
-    private static partial Regex CharsetRx();
+    static readonly Regex CharsetRx = new(@"(?:encoding|charset)\s*=\s*[""']?([A-Za-z0-9_\-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static string ImageName(string src, byte[] data)
     {

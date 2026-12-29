@@ -252,6 +252,60 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void A_database_with_large_pages_becomes_small_and_keeps_its_data()
+    {
+        var file = Path.Combine(_dir, "large.db");
+        long before;
+        List<(string, ReadingState)> marks;
+        using (var lib = new Library(file))
+        {
+            lib.UpsertBook("http://a", "A", "B");
+            foreach (var name in new[] { "z", "gone", "a", "m" }) lib.AddBookmark("a", name, new ReadingState(1, 80, 2, 0.5));
+            lib.DeleteBookmark("a", "gone");
+            lib.RecordSession("http://a", DateTime.Now, 60, 0.1, 0.2);
+            marks = lib.Bookmarks("a");
+        }
+        Assert.Equal(1024, Pragma(file, "journal_mode=DELETE; PRAGMA page_size; PRAGMA page_size=4096; VACUUM"));
+        before = new FileInfo(file).Length;
+
+        // while another folio has the file open, it stays as it is and still works
+        using (var other = new SqliteConnection($"Data Source={file};Pooling=False"))
+        {
+            other.Open();
+            using var cmd = other.CreateCommand();
+            cmd.CommandText = "PRAGMA journal_mode=WAL; BEGIN; SELECT COUNT(*) FROM books;";
+            cmd.ExecuteNonQuery();
+            using var lib = new Library(file);
+            Assert.Equal(marks, lib.Bookmarks("a"));
+            lib.SetMeta("k", "v");
+        }
+        Assert.Equal(4096, Pragma(file, "page_size"));
+
+        using (var lib = new Library(file))
+        {
+            Assert.Equal(marks, lib.Bookmarks("a"));
+            Assert.Equal("A", lib.GetBook("http://a")!.Title);
+            Assert.Single(lib.SessionsFor("http://a"));
+            Assert.Equal("v", lib.GetMeta("k"));
+        }
+        Assert.Equal(1024, Pragma(file, "page_size"));
+        Assert.True(new FileInfo(file).Length < before / 2, $"{before} -> {new FileInfo(file).Length}");
+    }
+
+    /// <summary>The last number that the statements return.</summary>
+    static long Pragma(string file, string pragma)
+    {
+        using var db = new SqliteConnection($"Data Source={file};Pooling=False");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "PRAGMA " + pragma;
+        long last = 0;
+        using var rd = cmd.ExecuteReader();
+        do while (rd.Read()) if (rd.GetValue(0) is long n) last = n; while (rd.NextResult());
+        return last;
+    }
+
+    [Fact]
     public void Sessions_are_exported_as_csv()
     {
         var path = Book("x.epub");

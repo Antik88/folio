@@ -93,6 +93,7 @@ public sealed class Library : IDisposable
     {
         _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file ?? AppPaths.Database, Pooling = false }.ToString());
         _db.Open();
+        SmallPages();
         Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
         Exec("""
             CREATE TABLE IF NOT EXISTS books (
@@ -147,6 +148,23 @@ public sealed class Library : IDisposable
     }
 
     public void Dispose() => _db.Dispose();
+
+    /// <summary>
+    /// Every table and index takes at least one page, and most of them have little in them: 1 KB pages make a small file.
+    /// An existing file changes its page size only in a VACUUM outside WAL mode.
+    /// </summary>
+    void SmallPages()
+    {
+        const int size = 1024;
+        if (Scalar<long>("PRAGMA page_size") == size) return;
+        try
+        {
+            _db.DefaultTimeout = 1; // seconds
+            Exec($"PRAGMA journal_mode=DELETE; PRAGMA page_size={size}; VACUUM;");
+        }
+        catch (SqliteException) { } // another folio has the file open, or the disk is full: the file stays as it is, try the next time
+        finally { _db.DefaultTimeout = 30; }
+    }
 
     // ------------------------------------------------------------- helpers
     void Exec(string sql, params (string, object?)[] args)

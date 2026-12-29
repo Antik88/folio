@@ -50,8 +50,9 @@ public sealed class AddOnTests : IDisposable
 
         Pack("docs", "Folio.Docs");
         Pack("opds", "Folio.Opds");
+        Pack("gtts", "Folio.Gtts");
         Assert.Equal(0, Folio("--get", "all", "--from", _dir).Code);
-        Assert.Equal(["asian-pdf", "docs", "images", "md", "opds", "web"], Names());
+        Assert.Equal(["asian-pdf", "docs", "gtts", "images", "md", "opds", "web"], Names());
         Assert.Contains("pdf: already installed", Folio("--get", "pdf").Output);
         Assert.Equal(1, Folio("--get", "nothing").Code);
     }

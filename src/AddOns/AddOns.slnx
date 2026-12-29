@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="Docs/Folio.Docs.csproj" />
+  <Project Path="Gtts/Folio.Gtts.csproj" />
   <Project Path="Images/Folio.Images.csproj" />
   <Project Path="Markdown/Folio.Markdown.csproj" />
   <Project Path="Opds/Folio.Opds.csproj" />

@@ -30,7 +30,7 @@ public static class Program
           folio --export FILE   write all reading sessions to a CSV file
           folio --config        list the configuration files
           folio --import-epy    bring over progress, bookmarks and sessions from epy / epyl
-          folio --get NAME...   install add-ons: images, web, pdf, asian-pdf, md, docs, opds, or all
+          folio --get NAME...   install add-ons: images, web, pdf, asian-pdf, md, docs, opds, gtts, or all
           folio --get           list the add-ons
           folio --upgrade       install the latest version, also of your add-ons
           folio -v, --version
@@ -394,8 +394,20 @@ public static class Program
         lib.UpsertBook(path, title, author, unhide: true, tags: tags);
     }
 
-    /// <summary>Ask to download the add-on that a book or the catalog needs.</summary>
-    internal static bool Offer(Terminal term, Screen scr, Config cfg, string addOn)
+    /// <summary>Runs <paramref name="get"/>. If it needs an add-on, ask to download it and run it again.</summary>
+    /// <exception cref="BookException">The user said no, or the download failed.</exception>
+    internal static T WithAddOn<T>(Terminal term, Screen scr, Config cfg, Func<T> get)
+    {
+        try { return get(); }
+        catch (BookException e) when (e.AddOn is { } addOn && Offer(term, scr, cfg, addOn))
+        {
+            Libraries.Download(addOn);
+            return get();
+        }
+    }
+
+    /// <summary>Ask to download an add-on.</summary>
+    static bool Offer(Terminal term, Screen scr, Config cfg, string addOn)
     {
         Key k;
         do

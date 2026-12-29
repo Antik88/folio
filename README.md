@@ -40,6 +40,7 @@ The package has only the ebook formats, so it stays small (0.13 MB). Pictures an
 | `md` | Markdown | 0.1 MB |
 | `docs` | DOCX, DOC, TXT | 15 KB |
 | `opds` | online catalogs of books, see [Catalogs](#catalogs) | 12 KB |
+| `gtts` | read aloud with the voices of Google, see [Languages](#languages) | 10 KB |
 
 `folio --get pdf md` installs add-ons, and `folio --get all` installs all of them. If you open a book that needs an add-on,
 folio asks if it should download it. The files are in `~/.folio/addons`, and you can delete them there.
@@ -210,9 +211,10 @@ truecolor: `"Colors256": true` or `FOLIO_COLORS=256`.
   finds the whole word.
 * `!` (read aloud, Windows) uses a voice for the language of the book if one is installed. Cyrillic text
   without such a voice gets a Russian voice.
-* The voices of Google also work: install `gtts-cli` (`pip install gTTS`) and `mpv`, and set `PreferredTTSEngine` to `gtts-mpv`.
-  They need the internet, and `gtts-cli` sends the text of each page to Google. Without `PreferredTTSEngine`, folio uses them only
-  if it finds no other engine. For another language than the one of the book: `"TTSEngineArgs": ["-l", "ru"]`.
+* The add-on `gtts` reads with the voices of Google Translate, as gTTS does: `folio --get gtts`, then set `PreferredTTSEngine` to `gtts`.
+  It needs the internet and sends the text of each page to Google. Without this setting, folio uses it only if it finds no other
+  engine. On Linux it needs `mpv`, `ffplay` or `mpg123`. For another language than the one of the book: `"TTSEngineArgs": ["ru"]`.
+  This is not an official service of Google, so it can stop working.
 * Characters typed with AltGr on a German keyboard work in searches and commands.
 
 ## Reading tracking
@@ -273,7 +275,7 @@ The reader settings of an older `config.json` move to `reader.json` automaticall
 | `ShowProgressIndicator` | true | total and current progress in the reader (`s`) |
 | `AutosaveSeconds` | 30 | how often the position is saved while a book is open |
 | `DefaultViewer`, `DictionaryClient` | auto | programs for images and the dictionary |
-| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave`, `gtts-mpv` |
+| `PreferredTTSEngine`, `TTSEngineArgs` | | `sapi` (Windows), `espeak-ng`, `espeak`, `mimic`, `pico2wave`, `gtts` (add-on) |
 
 For a page like in a printed book, set `"ParagraphGap": false` and `"ParagraphIndent": 3`.
 

@@ -688,15 +688,7 @@ public sealed class LibraryView
     void OpenCatalog(string words = "")
     {
         ICatalog catalog;
-        try
-        {
-            try { catalog = Libraries.AddOn<ICatalog>("opds"); }
-            catch (BookException e) when (e.AddOn is { } addOn && Program.Offer(_term, _scr, _cfg, addOn))
-            {
-                Libraries.Download(addOn);
-                catalog = Libraries.AddOn<ICatalog>(addOn);
-            }
-        }
+        try { catalog = Program.WithAddOn(_term, _scr, _cfg, () => Libraries.AddOn<ICatalog>("opds")); }
         catch (BookException e)
         {
             Message = e.Message.ReplaceLineEndings(" ");
